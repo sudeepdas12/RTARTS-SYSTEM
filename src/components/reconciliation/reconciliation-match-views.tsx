@@ -147,6 +147,11 @@ export function ReconciliationMatchRowCard({
                   Ref: {match.referenceId}
                 </span>
               )}
+              {match.endToEndId && (
+                <span className="font-mono text-xs bg-violet-50/60 dark:bg-violet-950/30 px-2 py-0.5 rounded text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                  Scheme: {match.endToEndId}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1.5">
               <Badge
@@ -366,6 +371,11 @@ export function ReconciliationMatchTableView({
                     {match.referenceId && !String(match.boid || "").includes(match.referenceId) && (
                       <span className="ml-1.5 text-blue-600 dark:text-blue-400">
                         • Ref: {match.referenceId}
+                      </span>
+                    )}
+                    {match.endToEndId && (
+                      <span className="ml-1.5 text-violet-600 dark:text-violet-400">
+                        • Scheme: {match.endToEndId}
                       </span>
                     )}
                   </div>

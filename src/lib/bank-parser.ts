@@ -102,12 +102,12 @@ const normalizeDate = (raw: string | number | undefined | null | Date): string =
     if (m) return `${y}-${m}-${d}`;
   }
 
-  if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(str)) {
-    const parts = str.split(/[-/]/);
+  if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(str)) {
+    const parts = str.split(/[-/.]/);
     return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
   }
-  if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}$/.test(str)) {
-    const parts = str.split(/[-/]/);
+  if (/^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}$/.test(str)) {
+    const parts = str.split(/[-/.]/);
     const n1 = parseInt(parts[0], 10);
     const n2 = parseInt(parts[1], 10);
     const y = parts[2];
@@ -131,11 +131,22 @@ const normalizeDate = (raw: string | number | undefined | null | Date): string =
 
 const cleanPattern = (str: string) => str.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-const findColumnIndexByPriority = (header: string[], patternGroups: string[][]): number => {
+const findColumnIndexByPriority = (
+  header: string[],
+  patternGroups: string[][],
+  excludePatterns: string[] = [],
+): number => {
+  const cleanExcludes = excludePatterns.map((ex) => cleanPattern(ex));
   for (const group of patternGroups) {
     const idx = header.findIndex((col) => {
       const cleanCol = cleanPattern(col);
       const lowerCol = col.toLowerCase().trim();
+      if (
+        cleanExcludes.some((ex) => cleanCol === ex || cleanCol.includes(ex)) ||
+        excludePatterns.some((ex) => lowerCol === ex || lowerCol.includes(ex))
+      ) {
+        return false;
+      }
       return group.some((pattern) => {
         const cleanPat = cleanPattern(pattern);
         const lowerPat = pattern.toLowerCase().trim();
@@ -170,6 +181,7 @@ export interface BankTransaction {
   beneficiaryName?: string;
   status?: string; // e.g. 'ACSC', 'RJCT', 'Success', 'Rejected'
   referenceId?: string;
+  endToEndId?: string;
   batchId?: string;
   instructionId?: string;
   fileName?: string;
@@ -254,44 +266,86 @@ export async function classifyReconciliationFile(
     }
   }
 
-  // 1. Inspect first few header rows - content inspection is the most deterministic classifier
+  // 1. Inspect first 25 rows across up to 3 sheets - content inspection is the most deterministic classifier
   try {
     const buffer = await file.arrayBuffer();
-    const wb = XLSX.read(buffer, { type: "array", sheetRows: 8, dense: true });
+    const wb = XLSX.read(buffer, { type: "array", sheetRows: 25, dense: true });
     if (!wb.SheetNames || wb.SheetNames.length === 0) {
       if (isSpreadsheet) {
         return "ambiguous";
       }
     } else {
-      const sheet = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as any[][];
-      const headerStr = rows
-        .slice(0, 7)
-        .flat()
-        .map((v) => String(v || "").toLowerCase())
-        .join(" ");
+      let hasBankHeaders = false;
+      let hasRegistryHeaders = false;
 
-      const hasBankHeaders =
-        headerStr.includes("instruction") ||
-        headerStr.includes("transid") ||
-        headerStr.includes("transaction id") ||
-        headerStr.includes("creditor") ||
-        headerStr.includes("waive fee") ||
-        headerStr.includes("batch id") ||
-        headerStr.includes("nchl") ||
-        headerStr.includes("connectips") ||
-        headerStr.includes("late rtn") ||
-        headerStr.includes("late return") ||
-        (headerStr.includes("debit") && headerStr.includes("credit"));
+      for (const sheetName of wb.SheetNames.slice(0, 3)) {
+        const sheet = wb.Sheets[sheetName];
+        if (!sheet) continue;
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as any[][];
+        const headerStr = rows
+          .slice(0, 24)
+          .flat()
+          .map((v) => String(v || "").toLowerCase())
+          .join(" ");
 
-      const hasRegistryHeaders =
-        headerStr.includes("boid") ||
-        headerStr.includes("shareholder") ||
-        headerStr.includes("kitta") ||
-        headerStr.includes("folio") ||
-        headerStr.includes("units held") ||
-        headerStr.includes("gross dividend") ||
-        headerStr.includes("gross interest");
+        const firstRow = rows[0];
+        const isHeaderlessCipsReject =
+          Array.isArray(firstRow) &&
+          firstRow.length >= 8 &&
+          typeof firstRow[2] === "number" &&
+          (String(firstRow[0] || "")
+            .toUpperCase()
+            .includes("MUTUAL FUND") ||
+            String(firstRow[1] || "")
+              .toUpperCase()
+              .includes("DIV") ||
+            String(firstRow[1] || "")
+              .toUpperCase()
+              .includes("INT"));
+
+        if (
+          isHeaderlessCipsReject ||
+          headerStr.includes("electronic account statement") ||
+          (headerStr.includes("account statement") && headerStr.includes("balance")) ||
+          (headerStr.includes("opening balance") && headerStr.includes("closing balance")) ||
+          headerStr.includes("instruction") ||
+          headerStr.includes("transid") ||
+          headerStr.includes("transaction id") ||
+          headerStr.includes("creditor") ||
+          headerStr.includes("waive fee") ||
+          headerStr.includes("batch id") ||
+          headerStr.includes("batch.sessionid") ||
+          headerStr.includes("endtoendid") ||
+          headerStr.includes("achstatus") ||
+          headerStr.includes("ips status") ||
+          headerStr.includes("cbsacctname") ||
+          headerStr.includes("nchl") ||
+          headerStr.includes("connectips") ||
+          headerStr.includes("late rtn") ||
+          headerStr.includes("late return") ||
+          (/\bdebit\b/.test(headerStr) && /\bcredit\b/.test(headerStr)) ||
+          (/\bwithdraw\b/.test(headerStr) &&
+            /\bdeposit\b/.test(headerStr) &&
+            /\bbalance\b/.test(headerStr))
+        ) {
+          hasBankHeaders = true;
+        }
+
+        if (
+          headerStr.includes("boid") ||
+          headerStr.includes("shareholder") ||
+          headerStr.includes("unit holder") ||
+          headerStr.includes("unitholder") ||
+          headerStr.includes("kitta") ||
+          headerStr.includes("folio") ||
+          headerStr.includes("units held") ||
+          headerStr.includes("gross dividend") ||
+          headerStr.includes("gross interest") ||
+          headerStr.includes("distribution amount")
+        ) {
+          hasRegistryHeaders = true;
+        }
+      }
 
       if (hasBankHeaders && !hasRegistryHeaders) {
         return "bank_statement";
@@ -548,33 +602,50 @@ export const BankParser = {
       balance: findColumnIndexByPriority(headerRow, [["balance"]]),
       bankName: findColumnIndexByPriority(headerRow, [
         ["creditor bank", "creditorbank", "creditor agent", "creditoragent", "instgbranch"],
-        ["bank", "bank name"],
+        ["dr bank code", "bank code", "bank name", "bank"],
       ]),
-      accountNo: findColumnIndexByPriority(headerRow, [
-        ["creditor account", "creditoraccount", "beneficiary account"],
-        ["account no", "account number", "a/c", "account"],
-        ["debtor account", "debtoraccount"],
-      ]),
+      accountNo: findColumnIndexByPriority(
+        headerRow,
+        [
+          ["creditor account", "creditoraccount", "beneficiary account", "acct no", "acctno"],
+          ["account no", "account number", "a/c", "account"],
+          ["debtor account", "debtoraccount"],
+        ],
+        ["a/c status", "ac status", "account status", "acct status"],
+      ),
       beneficiaryName: findColumnIndexByPriority(headerRow, [
         ["creditor name", "creditorname", "beneficiary name", "payee name"],
         ["name", "shareholder name", "beneficiary"],
+        ["acctname", "acct name", "cbsacctname", "account name"],
         ["debtor name", "debtorname"],
       ]),
-      status: findColumnIndexByPriority(headerRow, [
-        ["credit status", "creditstatus"],
-        ["achstatus.description", "ach status"],
-        ["achstatus"],
-        ["tx status", "txn status"],
-        ["status"],
-      ]),
+      debtorName: findColumnIndexByPriority(headerRow, [["debtor name", "debtorname"]]),
+      status: findColumnIndexByPriority(
+        headerRow,
+        [
+          [
+            "ips status",
+            "credit status",
+            "creditstatus",
+            "achstatus.description",
+            "ach status",
+            "achstatus",
+            "tx status",
+            "txn status",
+          ],
+          ["status"],
+        ],
+        ["a/c status", "ac status", "iso status", "statusid", "status id", "replystatus"],
+      ),
       transId: findColumnIndexByPriority(headerRow, [
-        ["transid", "transaction id", "transactionid"],
+        ["transid", "transaction id", "transactionid", "txn id", "txnid"],
       ]),
       instructionId: findColumnIndexByPriority(headerRow, [
         ["instruction id", "instructionid"],
         ["reference id", "referenceid", "endtoendid"],
-        ["transaction id", "transid"],
+        ["transaction id", "transid", "txn id", "txnid"],
       ]),
+      endToEndId: findColumnIndexByPriority(headerRow, [["endtoendid", "end to end id"]]),
       batchId: findColumnIndexByPriority(headerRow, [
         ["batch id", "batchid", "batch.sessionid", "batch"],
       ]),
@@ -592,16 +663,19 @@ export const BankParser = {
       ]),
       reason: findColumnIndexByPriority(headerRow, [
         [
+          "achmainadditionalinfo",
+          "creditorreplyreason",
+          "creditorreplyadditionalinfo",
           "return reason",
           "returnreason",
           "rejection reason",
           "rejectionreason",
-          "reason",
+          "reject remarks",
           "error message",
           "errormessage",
-          "reject remarks",
           "status remarks",
         ],
+        ["reason", "achmainreason"],
       ]),
     };
 
@@ -646,19 +720,38 @@ export const BankParser = {
         }
       }
 
-      if (debit === 0 && credit === 0 && balance === 0 && !columns[indices.description]) {
+      const rawDateStr = indices.date >= 0 ? String(columns[indices.date] || "").trim() : "";
+      const rawStatusCsv = indices.status >= 0 ? String(columns[indices.status] || "").trim() : "";
+      const rawBenCsv =
+        indices.beneficiaryName >= 0 ? String(columns[indices.beneficiaryName] || "").trim() : "";
+      const rawAcctCsv =
+        indices.accountNo >= 0 ? String(columns[indices.accountNo] || "").trim() : "";
+      const rawDescCsv =
+        indices.description >= 0 ? String(columns[indices.description] || "").trim() : "";
+      const rawRefCsv =
+        indices.referenceId >= 0 ? String(columns[indices.referenceId] || "").trim() : "";
+      const rawInstrCsv =
+        indices.instructionId >= 0 ? String(columns[indices.instructionId] || "").trim() : "";
+
+      if (
+        !rawDateStr &&
+        !rawStatusCsv &&
+        !rawBenCsv &&
+        !rawAcctCsv &&
+        !rawDescCsv &&
+        !rawRefCsv &&
+        !rawInstrCsv
+      ) {
         continue;
       }
 
-      const status = indices.status >= 0 ? String(columns[indices.status] || "").trim() : undefined;
-      const beneficiaryName =
-        indices.beneficiaryName >= 0
-          ? String(columns[indices.beneficiaryName] || "").trim()
-          : undefined;
-      let instructionId =
-        indices.instructionId >= 0
-          ? String(columns[indices.instructionId] || "").trim()
-          : undefined;
+      if (debit === 0 && credit === 0 && balance === 0 && !rawDescCsv) {
+        continue;
+      }
+
+      const status = rawStatusCsv || undefined;
+      const beneficiaryName = rawBenCsv || undefined;
+      let instructionId = rawInstrCsv || undefined;
       // If transId matches ConnectIPS pattern (/^0201\d{6}[A-Za-z0-9]+$/), prioritize it over static scheme name in instructionId
       if (indices.transId >= 0 && columns[indices.transId]) {
         const transVal = String(columns[indices.transId] || "").trim();
@@ -726,6 +819,10 @@ export const BankParser = {
       const csvDescBoid = String(desc || "").match(/\b(130\d{13})\b/)?.[1];
       const csvRefId =
         indices.referenceId >= 0 ? String(columns[indices.referenceId] || "").trim() : undefined;
+      const csvEndToEndId =
+        indices.endToEndId >= 0 ? String(columns[indices.endToEndId] || "").trim() : undefined;
+      const csvDebtorName =
+        indices.debtorName >= 0 ? String(columns[indices.debtorName] || "").trim() : undefined;
 
       transactions.push({
         id: `txn-${rowIndex}`,
@@ -741,10 +838,12 @@ export const BankParser = {
         status: resolvedStatus,
         instructionId,
         referenceId: csvRefId || undefined,
+        endToEndId: csvEndToEndId || undefined,
         batchId: indices.batchId >= 0 ? String(columns[indices.batchId] || "").trim() : undefined,
         fileName: file.name,
         isLiquiditySweep: isCircular,
         category,
+        accountHolder: detectedAccountHolder || csvDebtorName || undefined,
       });
 
       // Capture final row balance only when explicit Closing Balance wasn't already read
@@ -1006,6 +1105,8 @@ export const BankParser = {
           if (amount === 0) continue;
           const beneficiaryName = String(r[6] || "").trim();
           const accountNo = String(r[7] || "").trim();
+          const bankCode = String(r[4] || "").trim();
+          const debtorName = String(r[14] || "").trim();
           const debtorAccount = r[15] ? String(r[15]).trim() : undefined;
           const metadata = r[22] ? String(r[22]).trim() : "";
           const dateMatch = metadata.match(/\b(20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})\b/);
@@ -1018,14 +1119,16 @@ export const BankParser = {
             debit: amount,
             credit: 0,
             balance: 0,
+            bankName: bankCode || undefined,
             accountNo: accountNo || undefined,
             beneficiaryName: beneficiaryName || undefined,
             status: "RJCT",
+            endToEndId: batchId || undefined,
             batchId: batchId || undefined,
             fileName: file.name,
             category: "REJECT_RETURN",
             isLiquiditySweep: false,
-            accountHolder: debtorAccount,
+            accountHolder: debtorName || debtorAccount,
           });
         }
         continue;
@@ -1080,33 +1183,50 @@ export const BankParser = {
         balance: findColumnIndexByPriority(headerRow, [["balance"]]),
         bankName: findColumnIndexByPriority(headerRow, [
           ["creditor bank", "creditorbank", "creditor agent", "creditoragent", "instgbranch"],
-          ["bank", "bank name"],
+          ["dr bank code", "bank code", "bank name", "bank"],
         ]),
-        accountNo: findColumnIndexByPriority(headerRow, [
-          ["creditor account", "creditoraccount", "beneficiary account"],
-          ["account no", "account number", "a/c", "account"],
-          ["debtor account", "debtoraccount"],
-        ]),
+        accountNo: findColumnIndexByPriority(
+          headerRow,
+          [
+            ["creditor account", "creditoraccount", "beneficiary account", "acct no", "acctno"],
+            ["account no", "account number", "a/c", "account"],
+            ["debtor account", "debtoraccount"],
+          ],
+          ["a/c status", "ac status", "account status", "acct status"],
+        ),
         creditorName: findColumnIndexByPriority(headerRow, [
           ["creditor name", "creditorname", "beneficiary name", "payee name"],
           ["name", "shareholder name", "beneficiary"],
+          ["acctname", "acct name", "cbsacctname", "account name"],
           ["debtor name", "debtorname"],
         ]),
-        status: findColumnIndexByPriority(headerRow, [
-          ["credit status", "creditstatus"],
-          ["achstatus.description", "ach status"],
-          ["achstatus"],
-          ["tx status", "txn status"],
-          ["status"],
-        ]),
+        debtorName: findColumnIndexByPriority(headerRow, [["debtor name", "debtorname"]]),
+        status: findColumnIndexByPriority(
+          headerRow,
+          [
+            [
+              "ips status",
+              "credit status",
+              "creditstatus",
+              "achstatus.description",
+              "ach status",
+              "achstatus",
+              "tx status",
+              "txn status",
+            ],
+            ["status"],
+          ],
+          ["a/c status", "ac status", "iso status", "statusid", "status id", "replystatus"],
+        ),
         transId: findColumnIndexByPriority(headerRow, [
           ["transid", "transaction id", "transactionid", "txn id", "txnid"],
         ]),
         instructionId: findColumnIndexByPriority(headerRow, [
           ["instruction id", "instructionid"],
           ["reference id", "referenceid", "endtoendid"],
-          ["transaction id", "transid"],
+          ["transaction id", "transid", "txn id", "txnid"],
         ]),
+        endToEndId: findColumnIndexByPriority(headerRow, [["endtoendid", "end to end id"]]),
         batchId: findColumnIndexByPriority(headerRow, [["batch id", "batchid", "batch.sessionid"]]),
         referenceId: findColumnIndexByPriority(headerRow, [
           [
@@ -1122,16 +1242,19 @@ export const BankParser = {
         ]),
         reason: findColumnIndexByPriority(headerRow, [
           [
+            "achmainadditionalinfo",
+            "creditorreplyreason",
+            "creditorreplyadditionalinfo",
             "return reason",
             "returnreason",
             "rejection reason",
             "rejectionreason",
-            "reason",
             "error message",
             "errormessage",
             "reject remarks",
             "status remarks",
           ],
+          ["reason", "achmainreason"],
         ]),
       };
 
@@ -1192,6 +1315,22 @@ export const BankParser = {
               ? Math.abs(normalizeAmount(row[indices.amount]))
               : 0;
         const balanceVal = indices.balance >= 0 ? normalizeAmount(row[indices.balance]) : 0;
+
+        const hasIdentityOrStatusXlsx = Boolean(
+          rawDesc ||
+          rawReason ||
+          (indices.date >= 0 && row[indices.date]) ||
+          (indices.accountNo >= 0 && row[indices.accountNo]) ||
+          (indices.creditorName >= 0 && row[indices.creditorName]) ||
+          (indices.instructionId >= 0 && row[indices.instructionId]) ||
+          (indices.transId >= 0 && row[indices.transId]) ||
+          (indices.referenceId >= 0 && row[indices.referenceId]) ||
+          (indices.endToEndId >= 0 && row[indices.endToEndId]) ||
+          (indices.status >= 0 && row[indices.status]),
+        );
+        if (!hasIdentityOrStatusXlsx) {
+          continue;
+        }
 
         if (
           withdrawVal === 0 &&
@@ -1437,6 +1576,10 @@ export const BankParser = {
 
         const referenceId =
           indices.referenceId >= 0 ? String(row[indices.referenceId] || "").trim() : undefined;
+        const endToEndIdVal =
+          indices.endToEndId >= 0 ? String(row[indices.endToEndId] || "").trim() : undefined;
+        const rowDebtorName =
+          indices.debtorName >= 0 ? String(row[indices.debtorName] || "").trim() : undefined;
 
         const description =
           rawDesc ||
@@ -1471,11 +1614,12 @@ export const BankParser = {
           status,
           instructionId,
           referenceId,
+          endToEndId: endToEndIdVal || undefined,
           batchId,
           fileName: file.name,
           category,
           isLiquiditySweep: isCircular,
-          accountHolder: detectedAccountHolder || undefined,
+          accountHolder: detectedAccountHolder || rowDebtorName || undefined,
         });
       }
       sheetSeenKeys.forEach((k) => seenWorkbookTxnKeys.add(k));

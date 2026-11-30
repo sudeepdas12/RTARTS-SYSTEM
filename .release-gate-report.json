@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-28T06:05:35.796Z",
+  "timestamp": "2026-11-30T07:24:47.833Z",
   "mode": "SOURCE_RELEASE_AUDIT",
   "gates": [
     {
@@ -20,7 +20,7 @@
     {
       "name": "All active PostgreSQL functions enforce immutable search_path",
       "passed": true,
-      "detail": "100% of 101 active functions specify search_path"
+      "detail": "100% of 103 active functions specify search_path"
     },
     {
       "name": "Database get_cron_secret has no hardcoded fallback secret",

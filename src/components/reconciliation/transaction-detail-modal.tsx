@@ -261,7 +261,9 @@ export function TransactionDetailModal({
               <div>
                 <span className="text-muted-foreground">Payable Scheme / Type:</span>
                 <p className="font-medium capitalize">
-                  {match.payableType || "Mutual Fund Payout"}
+                  {match.payableType
+                    ? match.payableType.replace(/_/g, " ")
+                    : "Unassigned / Unlinked"}
                 </p>
               </div>
             </div>

@@ -17,6 +17,17 @@ import { normalizeNID } from "@/lib/validation-engine";
 
 const EDGE_CHUNK_TIMEOUT_MS = 60000;
 
+function parseCleanNumber(val: unknown): number {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (val === undefined || val === null) return 0;
+  const cleaned = String(val)
+    .replace(/[,\s]/g, "")
+    .replace(/^(?:NPRs?|Rs\.?)/i, "");
+  if (!cleaned) return 0;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
 function getMissingColumnName(error: any): string | null {
   const message = error?.message || "";
   const match =
@@ -335,7 +346,7 @@ export const ImportService = {
     errors: any[];
   }> {
     try {
-      const { data, error } = await supabase.functions.invoke("process-import-chunk", {
+      const edgeCall = supabase.functions.invoke("process-import-chunk", {
         body: {
           dryRun: true,
           uploadId: "dry-run-" + crypto.randomUUID(),
@@ -344,6 +355,10 @@ export const ImportService = {
           ...options,
         },
       });
+      const dryRunTimeout = new Promise<{ data: null; error: Error }>((resolve) =>
+        setTimeout(() => resolve({ data: null, error: new Error("dryRun timeout") }), 3000),
+      );
+      const { data, error } = await Promise.race([edgeCall, dryRunTimeout]);
 
       if (!error && data?.success && data?.metrics) {
         return {
@@ -373,8 +388,10 @@ export const ImportService = {
       validCount++;
       const category = detectPayeeCategory(r, options?.sheetType);
       const taxRate = getPayeeTaxRate(category, isDebenture, null, isMutualFund);
-      const shares = Number(r.shares || r.kitta || r.shares_held || 0) || 0;
-      let g = Number(r.gross || r.gross_amount || r.gross_interest || 0) || 0;
+      const shares = parseCleanNumber(r.shares ?? r.kitta ?? r.shares_held ?? 0);
+      let g = parseCleanNumber(
+        r.gross ?? r.gross_amount ?? r.cash_dividend ?? r.gross_dividend ?? r.gross_interest ?? 0,
+      );
       if (!options?.isPreCalculated && rateNumber > 0 && shares > 0) {
         const faceValue = isDebenture ? 1000 : isMutualFund ? 10 : 100;
         g = shares * (rateNumber / 100) * faceValue;
@@ -480,7 +497,8 @@ export const ImportService = {
       });
     });
 
-    if (options?.fileHash) {
+    if (options?.fileHash && !(sharedContext as any)?.duplicateChecked) {
+      if (sharedContext) (sharedContext as any).duplicateChecked = true;
       try {
         const duplicate = await this.checkDuplicateFile(options.fileHash, uploadId);
         if (duplicate) {
@@ -491,64 +509,83 @@ export const ImportService = {
       }
     }
 
-    try {
-      const edgeCall = supabase.functions.invoke("process-import-chunk", {
-        body: {
-          uploadId,
-          chunkData,
-          targetTable,
-          companyId: options?.companyId,
-          companyName: options?.companyName,
-          companyIsin: options?.companyIsin,
-          fiscalYear: options?.fiscalYear,
-          dividendRate: options?.dividendRate,
-          bonusRate: options?.bonusRate,
-          tdsRate: options?.tdsRate,
-          dividendType: options?.dividendType,
-          sheetType: options?.sheetType,
-          fileName: options?.fileName,
-          fileSize: options?.fileSize,
-          fileType: options?.fileType,
-          sheetName: options?.sheetName,
-          totalRows: options?.totalRows,
-          userId: options?.userId,
-          daysCount: options?.daysCount,
-          dayCountConvention: options?.dayCountConvention,
-          isPreCalculated: options?.isPreCalculated,
-          faceValue: options?.faceValue,
-        },
-      });
+    if (!(sharedContext as any)?.edgeUnavailable) {
+      try {
+        const edgeCall = supabase.functions.invoke("process-import-chunk", {
+          body: {
+            uploadId,
+            chunkData,
+            targetTable,
+            companyId: options?.companyId,
+            companyName: options?.companyName,
+            companyIsin: options?.companyIsin,
+            fiscalYear: options?.fiscalYear,
+            dividendRate: options?.dividendRate,
+            bonusRate: options?.bonusRate,
+            tdsRate: options?.tdsRate,
+            dividendType: options?.dividendType,
+            sheetType: options?.sheetType,
+            fileName: options?.fileName,
+            fileSize: options?.fileSize,
+            fileType: options?.fileType,
+            sheetName: options?.sheetName,
+            totalRows: options?.totalRows,
+            userId: options?.userId,
+            daysCount: options?.daysCount,
+            dayCountConvention: options?.dayCountConvention,
+            isPreCalculated: options?.isPreCalculated,
+            faceValue: options?.faceValue,
+          },
+        });
 
-      const timeout = new Promise<never>((_, reject) => {
-        setTimeout(() => {
-          reject(new Error(`Edge chunk timeout after ${EDGE_CHUNK_TIMEOUT_MS}ms`));
-        }, EDGE_CHUNK_TIMEOUT_MS);
-      });
+        const timeout = new Promise<never>((_, reject) => {
+          setTimeout(() => {
+            reject(new Error(`Edge chunk timeout after ${EDGE_CHUNK_TIMEOUT_MS}ms`));
+          }, EDGE_CHUNK_TIMEOUT_MS);
+        });
 
-      const { data, error } = (await Promise.race([edgeCall, timeout])) as {
-        data: any;
-        error: any;
-      };
-      const edgeRowsProcessed = Number(
-        data?.rowsProcessed ?? data?.inserted ?? data?.clientsCreated ?? 0,
-      );
-      if (
-        !error &&
-        data &&
-        data.success !== false &&
-        (chunkData.length === 0 ||
-          edgeRowsProcessed > 0 ||
-          data.duplicate ||
-          data.skipped === chunkData.length)
-      ) {
-        return data;
+        const { data, error } = (await Promise.race([edgeCall, timeout])) as {
+          data: any;
+          error: any;
+        };
+        const edgeRowsProcessed = Number(
+          data?.rowsProcessed ?? data?.inserted ?? data?.clientsCreated ?? 0,
+        );
+        if (
+          !error &&
+          data &&
+          data.success !== false &&
+          (chunkData.length === 0 ||
+            edgeRowsProcessed > 0 ||
+            data.duplicate ||
+            data.skipped === chunkData.length)
+        ) {
+          return data;
+        }
+        const errMsg = error?.message || data?.error || "unknown error";
+        if (
+          sharedContext &&
+          /503|502|504|FunctionsFetchError|Failed to send a request|timeout|unreachable/i.test(
+            String(errMsg),
+          )
+        ) {
+          (sharedContext as any).edgeUnavailable = true;
+        }
+        console.warn(
+          "Edge function returned no usable result, falling back to batched client-side processing:",
+          errMsg,
+        );
+      } catch (err: any) {
+        if (
+          sharedContext &&
+          /503|502|504|FunctionsFetchError|Failed to send a request|timeout|unreachable/i.test(
+            String(err?.message || err),
+          )
+        ) {
+          (sharedContext as any).edgeUnavailable = true;
+        }
+        console.warn("Edge function invocation failed:", err?.message);
       }
-      console.warn(
-        "Edge function returned no usable result, falling back to batched client-side processing:",
-        error?.message || data?.error || "unknown error",
-      );
-    } catch (err: any) {
-      console.warn("Edge function invocation failed:", err?.message);
     }
 
     // --- BATCHED CLIENT-SIDE FALLBACK ---
@@ -834,7 +871,7 @@ export const ImportService = {
         citizenshipNo ||
         extractRowField(row, ["pan_or_citizenship", "REGISTRATION NO", "COMPANY REG NO"]);
 
-      const rowKitta = Number(
+      const rowKitta = parseCleanNumber(
         row.shares_held ||
           row.kitta ||
           row.KITTA ||
@@ -1369,7 +1406,7 @@ export const ImportService = {
         continue;
       }
 
-      const sharesHeld = Number(
+      const sharesHeld = parseCleanNumber(
         row.shares_held ||
           row.kitta ||
           row.KITTA ||
@@ -1384,7 +1421,7 @@ export const ImportService = {
           row["FACE VALUE UNITS"] ||
           0,
       );
-      const rawGross = Number(
+      const rawGross = parseCleanNumber(
         row.gross_interest ||
           row.cash_dividend ||
           row.gross_amount ||
@@ -1404,7 +1441,7 @@ export const ImportService = {
           row.AMOUNT ||
           0,
       );
-      const rawTax = Number(
+      const rawTax = parseCleanNumber(
         row.tax_amount ||
           row.div_tax ||
           row.tax ||
@@ -1422,7 +1459,7 @@ export const ImportService = {
           row["TAX DEDUCTED"] ||
           0,
       );
-      const rawNet = Number(
+      const rawNet = parseCleanNumber(
         row.net_payable ||
           row["NET INTEREST PAYABLE"] ||
           row.net_amount ||
@@ -1523,7 +1560,9 @@ export const ImportService = {
         "SECURITY NAME",
         "SERIES",
       ]);
-      const status = extractRowField(row, ["status", "STATUS"]) || "Pending";
+      const status = String(extractRowField(row, ["status", "STATUS"]) || "Pending").trim();
+      const normalizedStatus = status.toUpperCase();
+      const isPreSettled = normalizedStatus === "SUCCESS" || normalizedStatus === "PAID";
 
       const rawDueDate = extractRowField(row, [
         "due_date",
@@ -1606,11 +1645,11 @@ export const ImportService = {
       let netPayable = rawNet;
 
       if (targetTable === "dividend_payables" || targetTable === "mutual_fund_payables") {
-        let rowActualBonus = Number(row.bonus_actual || 0);
-        let rowIssuedBonus = Number(row.bonus_issued || 0);
-        let rowBonusFraction = Number(row.bonus_fraction || 0);
-        let rowAfterBonusKitta = Number(row.after_bonus_kitta || 0);
-        let rowBonusTax = Number(row.bon_tax || 0);
+        let rowActualBonus = parseCleanNumber(row.bonus_actual || 0);
+        let rowIssuedBonus = parseCleanNumber(row.bonus_issued || 0);
+        let rowBonusFraction = parseCleanNumber(row.bonus_fraction || 0);
+        let rowAfterBonusKitta = parseCleanNumber(row.after_bonus_kitta || 0);
+        let rowBonusTax = parseCleanNumber(row.bon_tax || 0);
 
         if (!rowActualBonus && sharesHeld > 0 && options?.bonusRate) {
           rowActualBonus = Math.round(((sharesHeld * options.bonusRate) / 100) * 10000) / 10000;
@@ -1716,7 +1755,9 @@ export const ImportService = {
           bank_branch: bankBranch || null,
           lot_name: lotName || null,
           remarks: remarks || lotName || null,
-          payment_status: status === "SUCCESS" ? "Paid" : "Pending",
+          payment_status: isPreSettled ? "Paid" : "Pending",
+          paid_amount: isPreSettled ? resolvedNetPayable : 0,
+          remaining_amount: isPreSettled ? 0 : resolvedNetPayable,
           payee_classification: payableClassification(investorCategory),
           payee_segment: payableSegment(investorCategory),
           classification_status:
@@ -1798,7 +1839,9 @@ export const ImportService = {
           lot_name: lotName || null,
           instrument_ref: instrumentRef || null,
           remarks: remarks || lotName || null,
-          payment_status: status === "SUCCESS" ? "Paid" : "Pending",
+          payment_status: isPreSettled ? "Paid" : "Pending",
+          paid_amount: isPreSettled ? totals.netPayable : 0,
+          remaining_amount: isPreSettled ? 0 : totals.netPayable,
           payee_classification: payableClassification(investorCategory),
           payee_segment: payableSegment(investorCategory),
           classification_status:

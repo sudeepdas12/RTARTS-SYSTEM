@@ -449,7 +449,12 @@ function MutualFundPage() {
   });
 
   // Main server-side paginated query
-  const { data: pageResult = { rows: [], count: 0 }, isLoading } = useQuery({
+  const {
+    data: pageResult = { rows: [], count: 0 },
+    isLoading,
+    isError: isListError,
+    error: listError,
+  } = useQuery({
     queryKey: [
       "mutual_fund_payables",
       page,
@@ -472,10 +477,8 @@ function MutualFundPage() {
       if (statusFilter !== "all") q = q.eq("payment_status", statusFilter);
       if (companyFilter !== "all") {
         q = q.eq("company_id", companyFilter);
-        q = q.order("created_at", { ascending: false }).order("id", { ascending: true });
-      } else {
-        q = q.order("company_id", { ascending: true }).order("id", { ascending: true });
       }
+      q = q.order("created_at", { ascending: false }).order("id", { ascending: true });
       q = q.range((page - 1) * pageSize, page * pageSize - 1);
       if (fyFilter !== "all") q = q.eq("fiscal_year", fyFilter);
       if (fromDateFilter) q = q.gte("created_at", fromDateFilter);
@@ -2209,10 +2212,17 @@ function MutualFundPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {pageItems.length === 0 ? (
+                {isListError ? (
+                  <TableRow>
+                    <TableCell colSpan={12} className="py-12 text-center text-destructive">
+                      Failed to load mutual fund payables:{" "}
+                      {(listError as Error)?.message || "Database query timed out"}
+                    </TableCell>
+                  </TableRow>
+                ) : pageItems.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={12} className="py-12 text-center text-muted-foreground">
-                      No mutual fund payables.
+                      {isLoading ? "Loading mutual fund payables..." : "No mutual fund payables."}
                     </TableCell>
                   </TableRow>
                 ) : (

@@ -81,8 +81,18 @@ export const BankErrorProcessorService = {
             h.includes("beneficiary") ||
             h.includes("shareholder") ||
             h.includes("account") ||
+            h.includes("acct no") ||
+            h.includes("acctname") ||
+            h.includes("cbsacctname") ||
+            h.includes("txn id") ||
+            h.includes("txnid") ||
+            h.includes("txn amt") ||
+            h.includes("txnamt") ||
+            h.includes("batch id") ||
+            h.includes("settlement date") ||
             h.includes("amount") ||
             h.includes("ach status") ||
+            h.includes("ips status") ||
             h === "status" ||
             h.includes("tx status") ||
             h.includes("reason") ||
@@ -122,6 +132,8 @@ export const BankErrorProcessorService = {
         "connectips ref",
         "instruction id",
         "instructionid",
+        "txn id",
+        "txnid",
         "instruction",
       ]);
       let refCol = findCol([
@@ -133,27 +145,43 @@ export const BankErrorProcessorService = {
         "reference",
       ]);
       const batchCol = findCol(["batch.sessionid", "batch id", "batch", "lot"]);
-      let accCol = findCol([
-        "creditor account",
-        "creditoraccount",
-        "beneficiary account",
-        "account",
-        "acc no",
-        "acc_no",
-        "acct",
+      let accCol = findCol(
+        [
+          "creditor account",
+          "creditoraccount",
+          "beneficiary account",
+          "acct no",
+          "acctno",
+          "account",
+          "acc no",
+          "acc_no",
+          "acct",
+        ],
+        ["a/c status", "ac status", "account status", "acct status", "acctname", "cbsacctname"],
+      );
+      const bankCol = findCol([
+        "creditor agent",
+        "bank name",
+        "beneficiary bank",
+        "dr bank code",
+        "bank",
       ]);
-      const bankCol = findCol(["creditor agent", "bank name", "beneficiary bank", "bank"]);
       let nameCol = findCol([
         "creditor name",
         "creditorname",
         "beneficiary name",
         "shareholder",
         "client name",
+        "acctname",
+        "acct name",
+        "cbsacctname",
         "name",
       ]);
-      let amtCol = findCol(["amount", "net amount", "payable amount", "amt"]);
+      const cbsNameCol = findCol(["cbsacctname", "cbs acct name", "cbs account name"]);
+      let amtCol = findCol(["txn amt", "txnamt", "amount", "net amount", "payable amount", "amt"]);
       let statusCol = findCol(
         [
+          "ips status",
           "achstatus",
           "ach status",
           "achstatus.description",
@@ -162,11 +190,11 @@ export const BankErrorProcessorService = {
           "status",
           "state",
         ],
-        ["statusid", "status id", "replystatus"],
+        ["statusid", "status id", "replystatus", "a/c status", "ac status", "iso status"],
       );
       let reasonCol = findCol([
-        "achmainreason",
         "achmainadditionalinfo",
+        "achmainreason",
         "return remarks",
         "rejection reason",
         "creditorreplyreason",
@@ -182,7 +210,66 @@ export const BankErrorProcessorService = {
       const dataRows = headerIndex >= 0 ? rawRows.slice(headerIndex + 1) : rawRows;
       totalRowsCount += dataRows.length;
 
-      // Positional inference when file is headerless (e.g., NCHL/ConnectIPS ERROR REPORT BIFF export)
+      // Structured NCHL BIFF headerless ERROR REPORT export:
+      // Col[0]=Scheme, Col[1]=EndToEndId/Ref, Col[2]=Amount, Col[4]=BankCode, Col[6]=BeneficiaryName, Col[7]=AccountNo, Col[22]=Metadata
+      const firstNonEmptyRow = dataRows.find(
+        (r) =>
+          Array.isArray(r) &&
+          r.some((c) => c !== null && c !== undefined && String(c).trim() !== ""),
+      ) as any[] | undefined;
+      const isHeaderlessCipsReject =
+        headerIndex < 0 &&
+        Array.isArray(firstNonEmptyRow) &&
+        firstNonEmptyRow.length >= 8 &&
+        typeof firstNonEmptyRow[2] === "number" &&
+        (String(firstNonEmptyRow[0] ?? "")
+          .toUpperCase()
+          .includes("MUTUAL FUND") ||
+          String(firstNonEmptyRow[1] ?? "")
+            .toUpperCase()
+            .includes("DIV") ||
+          String(firstNonEmptyRow[1] ?? "")
+            .toUpperCase()
+            .includes("INT")) &&
+        String(firstNonEmptyRow[7] ?? "").replace(/[^0-9A-Za-z]/g, "").length >= 6;
+
+      if (isHeaderlessCipsReject) {
+        dataRows.forEach((row: any[], idx: number) => {
+          if (
+            !Array.isArray(row) ||
+            row.every((c) => c === undefined || c === null || String(c).trim() === "")
+          ) {
+            return;
+          }
+          const amount = Number(String(row[2] ?? "").replace(/[,\s]/g, ""));
+          if (!amount || Number.isNaN(amount)) return;
+          const scheme = String(row[0] ?? "").trim();
+          const refId = String(row[1] ?? "").trim() || undefined;
+          const bankCode = String(row[4] ?? "").trim() || undefined;
+          const beneficiaryName = String(row[6] ?? "").trim() || undefined;
+          const accountNumber = String(row[7] ?? "").trim() || undefined;
+          const metaReason = String(row[22] ?? "").trim();
+          const isBatchParticulars = (metaReason.match(/#/g) || []).length >= 2;
+          errorRows.push({
+            rowNumber: idx + 1,
+            instructionId: undefined,
+            referenceId: refId,
+            batchId: refId || (isBatchParticulars ? metaReason : undefined),
+            accountNumber,
+            bankName: bankCode,
+            beneficiaryName,
+            amount,
+            status: "REJECTED",
+            errorReason:
+              metaReason && !isBatchParticulars
+                ? metaReason
+                : `${scheme || "NCHL"} CIPS Error Report Rejection (No bank reason code)`.trim(),
+          });
+        });
+        continue;
+      }
+
+      // Positional inference when file is headerless (e.g., generic sparse NCHL error exports)
       if (headerIndex < 0 && dataRows.length > 0) {
         const sampleRows = dataRows.filter((r) => Array.isArray(r)).slice(0, 15);
         const maxCols = sampleRows.reduce((m, r) => Math.max(m, r.length), 0);
@@ -251,7 +338,16 @@ export const BankErrorProcessorService = {
         const amount = Number.isNaN(numAmt) ? 0 : numAmt;
 
         const rawStatus = statusCol >= 0 ? String(row[statusCol] ?? "").trim() : "";
-        const rawReason = reasonCol >= 0 ? String(row[reasonCol] ?? "").trim() : "";
+        let rawReason = reasonCol >= 0 ? String(row[reasonCol] ?? "").trim() : "";
+        const cbsName = cbsNameCol >= 0 ? String(row[cbsNameCol] ?? "").trim() : "";
+        if (
+          !rawReason &&
+          cbsName &&
+          beneficiaryName &&
+          cbsName.toUpperCase() !== beneficiaryName.toUpperCase()
+        ) {
+          rawReason = `CBS A/c Name Mismatch (CBS: ${cbsName})`;
+        }
 
         // Skip trailing Excel SUM / subtotal rows that carry only an amount with no beneficiary, account, status, or ref
         const hasIdentityOrStatus = Boolean(
@@ -409,7 +505,7 @@ export const BankErrorProcessorService = {
           }
 
           // Mark payment status as 'Returned'
-          await client
+          const { error: pmtUpdErr } = await client
             .from("payments")
             .update({
               status: "Returned",
@@ -419,6 +515,7 @@ export const BankErrorProcessorService = {
               updated_at: new Date().toISOString(),
             })
             .eq("id", matchedPayment.id);
+          if (pmtUpdErr) throw pmtUpdErr;
 
           // Update underlying payable:
           // Keep remaining_amount = net_payable, payment_status = Pending, returned_status = errorReason
@@ -429,15 +526,16 @@ export const BankErrorProcessorService = {
                 ? "mutual_fund_payables"
                 : "dividend_payables";
 
-          const { data: payableRow } = await client
+          const { data: payableRow, error: payReadErr } = await client
             .from(targetTable)
             .select("net_payable, paid_amount")
             .eq("id", matchedPayment.payable_id)
             .single();
+          if (payReadErr) throw payReadErr;
 
           const netPay = Number(payableRow?.net_payable || item.amount);
 
-          await client
+          const { error: payUpdErr } = await client
             .from(targetTable)
             .update({
               payment_status: "Pending",
@@ -447,6 +545,7 @@ export const BankErrorProcessorService = {
               updated_at: new Date().toISOString(),
             })
             .eq("id", matchedPayment.payable_id);
+          if (payUpdErr) throw payUpdErr;
 
           matchedCount += 1;
           totalRemaining += netPay;
@@ -481,7 +580,7 @@ export const BankErrorProcessorService = {
                 if (foundPayable) {
                   item.matchedPayableId = foundPayable.id;
                   item.payableType = candidateType;
-                  await client
+                  const { error: directUpdErr } = await client
                     .from(tableName)
                     .update({
                       payment_status: "Pending",
@@ -491,6 +590,7 @@ export const BankErrorProcessorService = {
                       updated_at: new Date().toISOString(),
                     })
                     .eq("id", foundPayable.id);
+                  if (directUpdErr) throw directUpdErr;
                   matchedCount += 1;
                   totalRemaining += Number(foundPayable.net_payable);
                   break;

@@ -4,6 +4,17 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+function parseCleanNumber(val: unknown): number {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (val === undefined || val === null) return 0;
+  const cleaned = String(val)
+    .replace(/[,\s]/g, "")
+    .replace(/^(?:NPRs?|Rs\.?)/i, "");
+  if (!cleaned) return 0;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
 interface ChunkPayload {
   uploadId: string;
   chunkData: any[];
@@ -643,8 +654,13 @@ serve(async (req) => {
       for (const row of chunkData) {
         const investorCategory = detectInvestorCategory(row, sheetType, isMutualFund);
         const rate = getCategoryTdsRate(investorCategory, isDebenture, isMutualFund, taxRulesMap);
-        const rawGross = Number(
-          row.gross_dividend ?? row.gross_amount ?? row.gross_interest ?? row.amount ?? 0,
+        const rawGross = parseCleanNumber(
+          row.gross_dividend ??
+            row.cash_dividend ??
+            row.gross_amount ??
+            row.gross_interest ??
+            row.amount ??
+            0,
         );
         const gross = Number.isFinite(rawGross) ? roundToPaisa(rawGross) : 0;
         const tax = roundToPaisa(gross * rate);
@@ -1121,7 +1137,7 @@ serve(async (req) => {
       }
 
       // Read raw values from Excel — aliases cover CDS, Mutual Fund AMC and Debenture export formats
-      const sharesHeld = Number(
+      const sharesHeld = parseCleanNumber(
         row.shares_held ||
           row.kitta ||
           row.KITTA ||
@@ -1148,7 +1164,7 @@ serve(async (req) => {
           row["FACE VALUE UNITS"] ||
           0,
       );
-      const rawGross = Number(
+      const rawGross = parseCleanNumber(
         row.gross_interest ||
           row.cash_dividend ||
           row.gross_amount ||
@@ -1168,7 +1184,7 @@ serve(async (req) => {
           row.AMOUNT ||
           0,
       );
-      const rawTax = Number(
+      const rawTax = parseCleanNumber(
         row.tax_amount ||
           row.div_tax ||
           row.tax ||
@@ -1186,7 +1202,7 @@ serve(async (req) => {
           row["TAX DEDUCTED"] ||
           0,
       );
-      const rawNet = Number(
+      const rawNet = parseCleanNumber(
         row.net_payable ||
           row["NET INTEREST PAYABLE"] ||
           row.net_amount ||
@@ -1212,7 +1228,9 @@ serve(async (req) => {
         row["BANK A/C NO"] ||
         "";
       const lotName = row.lot_name || row.lot || row.LOT || "";
-      const status = row.status || row.STATUS || "Pending";
+      const status = String(row.status || row.STATUS || "Pending").trim();
+      const normalizedStatus = status.toUpperCase();
+      const isPreSettled = normalizedStatus === "SUCCESS" || normalizedStatus === "PAID";
       const bankBranch =
         row.bank_branch ||
         row.branch ||
@@ -1294,8 +1312,8 @@ serve(async (req) => {
         const defaultFaceValue = targetTable === "mutual_fund_payables" ? 10 : 100;
         const faceVal = payloadFaceValue || defaultFaceValue;
 
-        const rowIssuedBonus = Number(row.bonus_issued || row.BONUS_ISSUED || 0);
-        let rowBonusTax = Number(row.bon_tax || row.bonus_tax || 0);
+        const rowIssuedBonus = parseCleanNumber(row.bonus_issued || row.BONUS_ISSUED || 0);
+        let rowBonusTax = parseCleanNumber(row.bon_tax || row.bonus_tax || 0);
         if (
           !rowBonusTax &&
           rowIssuedBonus > 0 &&
@@ -1351,10 +1369,10 @@ serve(async (req) => {
           tds_rate: rowTdsRate,
           dividend_type: dividendType || "Cash",
           fiscal_year: fiscalYear ?? null,
-          bonus_actual: Number(row.bonus_actual || 0) || null,
-          bonus_issued: Number(row.bonus_issued || 0) || null,
-          bonus_fraction: Number(row.bonus_fraction || 0) || null,
-          after_bonus_kitta: Number(row.after_bonus_kitta || 0) || null,
+          bonus_actual: parseCleanNumber(row.bonus_actual || 0) || null,
+          bonus_issued: parseCleanNumber(row.bonus_issued || 0) || null,
+          bonus_fraction: parseCleanNumber(row.bonus_fraction || 0) || null,
+          after_bonus_kitta: parseCleanNumber(row.after_bonus_kitta || 0) || null,
           bonus_tax: rowBonusTax || null,
           bonus_tax_mode: bonusTaxMode,
           is_tax_manual: Boolean(isPreCalculated && (rawTax > 0 || hasExplicitTaxInRow)),
@@ -1363,7 +1381,9 @@ serve(async (req) => {
           bank_branch: bankBranch || null,
           lot_name: lotName || null,
           remarks: remarks || null,
-          payment_status: status === "SUCCESS" ? "Paid" : "Pending",
+          payment_status: isPreSettled ? "Paid" : "Pending",
+          paid_amount: isPreSettled ? resolvedNetPayable : 0,
+          remaining_amount: isPreSettled ? 0 : resolvedNetPayable,
           payee_classification: payableClassification(investorCategory),
           payee_segment: payableSegment(investorCategory),
           classification_status:
@@ -1421,7 +1441,9 @@ serve(async (req) => {
           lot_name: lotName || null,
           instrument_ref: instrumentRef || null,
           remarks: remarks || null,
-          payment_status: status === "SUCCESS" ? "Paid" : "Pending",
+          payment_status: isPreSettled ? "Paid" : "Pending",
+          paid_amount: isPreSettled ? netPayable : 0,
+          remaining_amount: isPreSettled ? 0 : netPayable,
           payee_classification: payableClassification(investorCategory),
           payee_segment: payableSegment(investorCategory, true),
           classification_status:

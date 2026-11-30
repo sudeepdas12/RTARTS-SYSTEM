@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fetchAllRows, streamAllRows } from "./database";
+import { fetchAllRows, fetchAllRowsParallel, streamAllRows } from "./database";
 import { PaymentService } from "./payment.service";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -58,6 +58,30 @@ describe("Query Pagination and Safety Limits", () => {
           // iterate
         }
       }).rejects.toThrow(/Query safety threshold exceeded/);
+    });
+  });
+
+  describe("database.ts fetchAllRowsParallel bounded concurrency", () => {
+    it("fetches multi-page results in deterministic order and enforces maxRows", async () => {
+      const queryFn = vi.fn().mockImplementation((from: number, to: number) => {
+        if (from >= 2500) return Promise.resolve({ data: [], error: null });
+        const len = from === 2000 ? 500 : 1000;
+        const rows = Array.from({ length: len }, (_, i) => ({ id: from + i }));
+        return Promise.resolve({ data: rows, error: null });
+      });
+
+      const results = await fetchAllRowsParallel<{ id: number }>(queryFn, 1000, 200000, 4);
+      expect(results).toHaveLength(2500);
+      expect(results[0].id).toBe(0);
+      expect(results[2499].id).toBe(2499);
+
+      const infiniteQueryFn = vi.fn().mockImplementation((from: number) => {
+        const rows = Array.from({ length: 1000 }, (_, i) => ({ id: from + i }));
+        return Promise.resolve({ data: rows, error: null });
+      });
+      await expect(fetchAllRowsParallel(infiniteQueryFn, 1000, 3000, 3)).rejects.toThrow(
+        /Query safety threshold exceeded: Dataset contains more than 3,000 records/,
+      );
     });
   });
 

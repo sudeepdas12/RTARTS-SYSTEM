@@ -177,18 +177,38 @@ function ReconciliationRoute() {
   }, [savedResults]);
 
   const { data: companiesList = [] } = useQuery<
-    { id: string; company_name: string; company_code: string }[]
+    { id: string; company_name: string; company_code: string; company_type?: string | null }[]
   >({
     queryKey: ["companies_list_recon"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("companies")
-        .select("id, company_name, company_code")
+        .select("id, company_name, company_code, company_type")
         .order("company_name");
       if (error) return [];
-      return (data || []) as { id: string; company_name: string; company_code: string }[];
+      return (data || []) as {
+        id: string;
+        company_name: string;
+        company_code: string;
+        company_type?: string | null;
+      }[];
     },
   });
+
+  const inferCompanyDefaultPayableType = useCallback(
+    (companyId?: string | null): "dividend" | "interest" | "mutual_fund" => {
+      const targetId = companyId || (reconCompanyIds.length === 1 ? reconCompanyIds[0] : null);
+      const comp = targetId ? companiesList.find((c) => c.id === targetId) : undefined;
+      const t = String(comp?.company_type || "").toLowerCase();
+      if (t.includes("mutual")) return "mutual_fund";
+      if (t.includes("debenture") || t.includes("bond") || t.includes("interest"))
+        return "interest";
+      if (t.includes("dividend") || t.includes("equity") || t.includes("insurance"))
+        return "dividend";
+      return "dividend";
+    },
+    [companiesList, reconCompanyIds],
+  );
 
   const registeredCompanies = useMemo(() => {
     return companiesList.map((c) => c.company_name).filter(Boolean);
@@ -356,18 +376,23 @@ function ReconciliationRoute() {
     overrideCompanyId?: string,
   ): string | null => {
     if (overrideCompanyId) return overrideCompanyId;
-    if (reconCompanyIds.length > 0 && reconCompanyIds[0]) return reconCompanyIds[0];
+    if (reconCompanyIds.length === 1 && reconCompanyIds[0]) return reconCompanyIds[0];
+
+    const candidateCompanies =
+      reconCompanyIds.length > 1
+        ? companiesList.filter((c) => reconCompanyIds.includes(c.id))
+        : companiesList;
 
     // Auto-detect single company
-    if (companiesList.length === 1) {
-      const singleId = companiesList[0].id;
+    if (candidateCompanies.length === 1) {
+      const singleId = candidateCompanies[0].id;
       setReconCompanyIds([singleId]);
       return singleId;
     }
 
-    // Auto-detect matching company code or name in filenames
-    if (companiesList.length > 1) {
-      const matchedComp = companiesList.find((c) =>
+    // Auto-detect matching company code or name in filenames among candidate companies
+    if (candidateCompanies.length > 1) {
+      const matchedComp = candidateCompanies.find((c) =>
         files.some(
           (f) =>
             (c.company_code && f.name.toUpperCase().includes(c.company_code.toUpperCase())) ||
@@ -381,7 +406,7 @@ function ReconciliationRoute() {
       }
     }
 
-    // Prompt user via modal
+    // Prompt user via modal when ambiguous across multiple selected/available companies
     setPendingFilesToProcess({ files, isBankStatement });
     setCompanySelectModalOpen(true);
     return null;
@@ -491,17 +516,23 @@ function ReconciliationRoute() {
           }
 
           if (transactions.length > 0) {
-            // Persist into immutable bank ledger per file with provenance (fail closed)
+            // Only actual bank account statements (which carry opening/closing balances) belong in
+            // the immutable bank ledger; NCHL ConnectIPS / late-return detail files are analyzed
+            // against Payables, Payments & Bank Statements without polluting bank statement outflows/BRS.
             for (const file of bankFiles) {
               const fileTxns = perFileTransactions.get(file) || [];
               if (fileTxns.length === 0) continue;
               const fileStatus = fileStatuses.find((s) => s.fileName === file.name);
+              const meta = fileStatus?.metadata;
+              const hasAccountBalances =
+                meta?.openingBalance !== undefined || meta?.closingBalance !== undefined;
+              if (!hasAccountBalances) continue;
               setProcessingProgress(`Persisting ledger for ${file.name}...`);
               await ReconciliationService.ingestBankStatementFile(
                 targetCompany,
                 file,
                 fileTxns,
-                fileStatus?.metadata,
+                meta,
               );
             }
 
@@ -815,7 +846,7 @@ function ReconciliationRoute() {
               }`}
               onClick={() => {
                 setReconCompanyIds([]);
-                if (report) setReport(null);
+                if (report) clearActiveAnalysis();
               }}
             >
               <Checkbox checked={isAll} />
@@ -839,7 +870,7 @@ function ReconciliationRoute() {
                         updated = [...reconCompanyIds, c.id];
                       }
                       setReconCompanyIds(updated);
-                      if (report) setReport(null);
+                      if (report) clearActiveAnalysis();
                     }}
                   >
                     <Checkbox checked={isChecked} />
@@ -901,7 +932,7 @@ function ReconciliationRoute() {
   const openRemediationForMatches = () => {
     const items: RejectedAccountItem[] = rejectedMatches.map((m) => ({
       payable_id: m.payableId || (m as any).payable_id || "",
-      payable_type: ((m.payableType as any) || "interest") as any,
+      payable_type: ((m.payableType as any) || inferCompanyDefaultPayableType(m.companyId)) as any,
       client_id: m.clientId || (m as any).client_id || null,
       full_name: m.shareholderName || (m as any).name || "Shareholder",
       boid: (m as any).boid || null,
@@ -920,7 +951,8 @@ function ReconciliationRoute() {
       .filter((r) => r.result === "Rejected")
       .map((r) => ({
         payable_id: r.payable_id || r.id,
-        payable_type: ((r.payable_type as any) || "interest") as any,
+        payable_type: ((r.payable_type as any) ||
+          inferCompanyDefaultPayableType(r.company_id)) as any,
         client_id: r.client_id || null,
         full_name: (r as any).client?.full_name || (r as any).full_name || "Shareholder",
         boid: (r as any).client?.boid || (r as any).boid || null,
@@ -948,7 +980,15 @@ function ReconciliationRoute() {
     setIsSaving(true);
     try {
       const fallbackCompanyId = reconCompanyIds.length === 1 ? reconCompanyIds[0] : null;
-      const results = buildReconciliationResultsPayload(report, undefined, fallbackCompanyId);
+      const fallbackPayableType = fallbackCompanyId
+        ? inferCompanyDefaultPayableType(fallbackCompanyId)
+        : null;
+      const results = buildReconciliationResultsPayload(
+        report,
+        undefined,
+        fallbackCompanyId,
+        fallbackPayableType,
+      );
       await ReconciliationService.saveResults(results);
       toast.success(`Saved ${results.length.toLocaleString()} reconciliation records.`);
       await loadHistory();
@@ -1038,7 +1078,15 @@ function ReconciliationRoute() {
     setIsApplying(true);
     try {
       const fallbackCompanyId = reconCompanyIds.length === 1 ? reconCompanyIds[0] : null;
-      const results = buildReconciliationResultsPayload(report, targetMatches, fallbackCompanyId);
+      const fallbackPayableType = fallbackCompanyId
+        ? inferCompanyDefaultPayableType(fallbackCompanyId)
+        : null;
+      const results = buildReconciliationResultsPayload(
+        report,
+        targetMatches,
+        fallbackCompanyId,
+        fallbackPayableType,
+      );
       const applyRes = await ReconciliationService.applyReconciliation(
         results as unknown as ReconciliationResultRow[],
         "ConnectIPS",
@@ -1131,6 +1179,18 @@ function ReconciliationRoute() {
   };
 
   const [selectedMatchIds, setSelectedMatchIds] = useState<Set<string>>(new Set());
+
+  const clearActiveAnalysis = useCallback(() => {
+    setReport(null);
+    setSearchQuery("");
+    setStatusFilter("all");
+    setSourceFilter("all");
+    setSelectedCategoryFilter("all");
+    setSelectedMatchIds(new Set());
+    setParsedFileStatuses([]);
+    setVariantAlerts([]);
+    setCurrentPage(1);
+  }, []);
 
   const toggleSelectMatch = (id: string) => {
     setSelectedMatchIds((prev) => {
@@ -1382,7 +1442,7 @@ function ReconciliationRoute() {
                 <Download className="w-4 h-4 mr-2" />
                 Export Excel (.xlsx)
               </Button>
-              <Button variant="outline" size="sm" onClick={() => setReport(null)}>
+              <Button variant="outline" size="sm" onClick={clearActiveAnalysis}>
                 <RefreshCw className="w-4 h-4 mr-2" />
                 New Analysis
               </Button>

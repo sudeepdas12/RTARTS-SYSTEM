@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import * as XLSX from "xlsx";
 import { ExcelParser } from "./excel-parser";
-import { ValidationEngine } from "./validation-engine";
+import { SOFT_ERROR_TYPES, ValidationEngine } from "./validation-engine";
+import { ImportService } from "./services/import.service";
 import { BankParser } from "./bank-parser";
 import { BankErrorProcessorService } from "./services/bank-error-processor.service";
 import { smartClassify } from "./services/smart-classifier";
@@ -411,5 +412,55 @@ describe("Stage 2: Real-World Parser, Classifier & Reconciliation Regressions", 
     expect(Number(payableItems[0].net_payable)).toBe(47000);
 
     fromSpy.mockRestore();
+  });
+
+  it("P13: parses comma-formatted NPR currency strings in dryRunImport and aligns SOFT_ERROR_TYPES", async () => {
+    expect(SOFT_ERROR_TYPES.has("invalid_pan")).toBe(true);
+    expect(SOFT_ERROR_TYPES.has("duplicate_boid_in_file")).toBe(true);
+
+    const { supabase } = await import("@/integrations/supabase/client");
+    const invokeSpy = vi
+      .spyOn(supabase.functions, "invoke")
+      .mockResolvedValue({ data: null, error: new Error("offline test fallback") } as any);
+
+    const dryRunPublic = await ImportService.dryRunImport(
+      [
+        {
+          boid: "1301010000242301",
+          NAME: "SANDESH SHAKYA",
+          "FATHER'S NAME": "SAPTA MUNI SHAKYA",
+          shares_held: "10,000",
+          cash_dividend: " 20,000.00 ",
+          div_tax: " 1,000.00 ",
+          net_payable: " 19,000.00 ",
+        },
+      ],
+      "mutual_fund_payables",
+      { isPreCalculated: true, sheetType: "PUBLIC" },
+    );
+
+    expect(dryRunPublic.computedGross).toBe(20000);
+    expect(dryRunPublic.computedTax).toBe(1000);
+    expect(dryRunPublic.computedNet).toBe(19000);
+
+    const dryRunExempt = await ImportService.dryRunImport(
+      [
+        {
+          boid: "1301570000078697",
+          NAME: "Nepal Bank Karmachari Awakash Kosh Byawasthapan Trust",
+          shares_held: "1,000,000",
+          cash_dividend: " 2,000,000.00 ",
+          net_payable: " 2,000,000.00 ",
+        },
+      ],
+      "mutual_fund_payables",
+      { isPreCalculated: true, sheetType: "TAX_EXEMPTED" },
+    );
+
+    expect(dryRunExempt.computedGross).toBe(2000000);
+    expect(dryRunExempt.computedTax).toBe(0);
+    expect(dryRunExempt.computedNet).toBe(2000000);
+
+    invokeSpy.mockRestore();
   });
 });

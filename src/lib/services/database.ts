@@ -68,6 +68,70 @@ export async function fetchAllRows<T>(
 }
 
 /**
+ * High-throughput bounded-parallel version of fetchAllRows for large read-only
+ * reconciliation lookups (callers MUST supply deterministic `.order(...)` to avoid page drift).
+ */
+export async function fetchAllRowsParallel<T>(
+  queryBuilder: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: any }>,
+  pageSize = 1000,
+  maxRows = 200000,
+  concurrency = 6,
+): Promise<T[]> {
+  const firstRes = await queryBuilder(0, pageSize - 1);
+  if (firstRes.error) throw firstRes.error;
+  const firstData = firstRes.data || [];
+  if (firstData.length < pageSize) {
+    return firstData;
+  }
+
+  const allRows: T[] = [...firstData];
+  let from = pageSize;
+  let hasMore = true;
+
+  while (from < maxRows && hasMore) {
+    const waveStarts: number[] = [];
+    for (let i = 0; i < concurrency && from + i * pageSize < maxRows; i++) {
+      waveStarts.push(from + i * pageSize);
+    }
+    if (waveStarts.length === 0) break;
+
+    const waveResults = await Promise.all(
+      waveStarts.map((start) => queryBuilder(start, start + pageSize - 1)),
+    );
+
+    let stopped = false;
+    for (const res of waveResults) {
+      if (res.error) throw res.error;
+      const chunk = res.data || [];
+      if (chunk.length === 0) {
+        hasMore = false;
+        stopped = true;
+        break;
+      }
+      allRows.push(...chunk);
+      if (chunk.length < pageSize) {
+        hasMore = false;
+        stopped = true;
+        break;
+      }
+    }
+
+    if (!stopped) {
+      from += waveStarts.length * pageSize;
+    }
+  }
+
+  if (from >= maxRows && hasMore) {
+    throw new Error(
+      `Query safety threshold exceeded: Dataset contains more than ${maxRows.toLocaleString()} records. ` +
+        `To prevent incomplete statutory reporting, silent truncation is blocked. Please apply narrower date, company, or status filters.`,
+    );
+  }
+
+  return allRows;
+}
+
+/**
  * Async generator to stream pages from Supabase with near-zero memory footprint.
  * Ideal for exporting or processing datasets with 50,000+ rows without buffer bloat.
  */

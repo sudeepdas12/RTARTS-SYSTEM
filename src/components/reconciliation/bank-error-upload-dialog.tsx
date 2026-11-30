@@ -88,7 +88,12 @@ export function BankErrorUploadDialog({
           queryClient.invalidateQueries({ queryKey: ["payments"] }),
           queryClient.invalidateQueries({ queryKey: ["payment-batches"] }),
           queryClient.invalidateQueries({ queryKey: ["dividend_payables"] }),
+          queryClient.invalidateQueries({ queryKey: ["dividend_payables_totals"] }),
           queryClient.invalidateQueries({ queryKey: ["interest_payables"] }),
+          queryClient.invalidateQueries({ queryKey: ["interest_payables_totals"] }),
+          queryClient.invalidateQueries({ queryKey: ["mutual_fund_payables"] }),
+          queryClient.invalidateQueries({ queryKey: ["mutual_fund_payables_totals"] }),
+          queryClient.invalidateQueries({ queryKey: ["mutual-fund-summary-report"] }),
           queryClient.invalidateQueries({ queryKey: ["corporate-declarations"] }),
           queryClient.invalidateQueries({ queryKey: ["declaration-summary"] }),
           queryClient.invalidateQueries({ queryKey: ["reconciliation-results"] }),
@@ -158,6 +163,7 @@ export function BankErrorUploadDialog({
                 onChange={handleFileChange}
                 className="hidden"
                 id="bank-error-file"
+                data-testid="bank-error-upload-input"
               />
               <FileSpreadsheet className="w-10 h-10 mx-auto text-muted-foreground" />
               <div>
@@ -254,9 +260,22 @@ export function BankErrorUploadDialog({
                                   {it.matchedBoid}
                                 </div>
                               )}
+                              {(it.instructionId || it.referenceId || it.batchId) && (
+                                <div className="text-[10px] text-muted-foreground font-mono">
+                                  {[
+                                    it.instructionId ? `Txn: ${it.instructionId}` : "",
+                                    it.referenceId ? `Ref: ${it.referenceId}` : "",
+                                    it.batchId && it.batchId !== it.referenceId
+                                      ? `Batch: ${it.batchId}`
+                                      : "",
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" • ")}
+                                </div>
+                              )}
                             </TableCell>
                             <TableCell className="font-mono text-[11px]">
-                              {it.accountNumber || "—"}
+                              {it.accountNumber || it.instructionId || it.referenceId || "—"}
                             </TableCell>
                             <TableCell className="text-right font-mono font-medium">
                               {it.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
@@ -267,9 +286,13 @@ export function BankErrorUploadDialog({
                             <TableCell>
                               <Badge
                                 variant="outline"
-                                className="text-[10px] bg-rose-50 text-rose-700 border-rose-300"
+                                className={
+                                  it.matchedPayableId
+                                    ? "text-[10px] bg-rose-50 text-rose-700 border-rose-300"
+                                    : "text-[10px] bg-slate-50 text-slate-600 border-slate-300"
+                                }
                               >
-                                Remaining Payable
+                                {it.matchedPayableId ? "Remaining Payable" : "Unmatched (Logged)"}
                               </Badge>
                             </TableCell>
                           </TableRow>

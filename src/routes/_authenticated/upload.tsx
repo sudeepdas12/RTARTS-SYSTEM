@@ -19,7 +19,7 @@ import {
   getDebentureDisplayRates,
   getMutualFundDisplayRates,
 } from "@/lib/services/tax-rules.service";
-import { ValidationEngine, ValidationError } from "@/lib/validation-engine";
+import { ValidationEngine, ValidationError, SOFT_ERROR_TYPES } from "@/lib/validation-engine";
 import { ValidationReport } from "@/components/upload/validation-report";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -122,52 +122,6 @@ function getDefaultTdsRate(sheetType: DetectedSheetType, fileType: string): numb
   if (fileType === "debenture" || fileType === "interest") return 0.06; // Debenture interest default: 6%
   return 0.05; // Public / Promoter / Local: 5%
 }
-
-/** Validation error types that are recommended (soft) and must NOT block an upload.
- *  Shared by the pre-import validation and the actual import gate so both behave
- *  identically — "validation passed" means "no blocking errors".
- */
-const SOFT_ERROR_TYPES = new Set([
-  "missing_address",
-  "invalid_precision",
-  "invalid_bank_account",
-  "missing_bank_account",
-  "missing_bank_name",
-  "wrong_isin",
-  "invalid_isin_format",
-  "missing_financial_data",
-  "invalid_email",
-  "invalid_client_code",
-  "duplicate_client_code",
-  "duplicate_boid_in_file",
-  "existing_boid",
-  "existing_boid_across_system",
-  "existing_client_code",
-  "net_mismatch",
-  "suspicious_net_mismatch",
-  "tax_calc_mismatch",
-  "tax_above_gross",
-  "net_above_gross",
-  "calculation_discrepancy",
-  "invalid_tds_rate",
-  "invalid_fiscal_year",
-  "invalid_payment_date",
-  "invalid_due_date",
-  "payment_before_due",
-  "negative_gross",
-  "negative_tax",
-  "negative_net",
-  "negative_shares",
-  "invalid_gross",
-  "invalid_tax",
-  "invalid_net",
-  "invalid_shares",
-  "missing_name",
-  "invalid_pan",
-  "invalid_nid",
-  "invalid_citizenship",
-  "invalid_payee_classification",
-]);
 
 /** Multi-sheet import progress */
 interface AllSheetsProgress {
@@ -1040,7 +994,7 @@ function UploadRoute() {
         uploadId,
         validRows,
         targetTable,
-        1000,
+        500,
         (p) => setProgress(p),
         opts, // companyId is already embedded via buildOptions
       );
@@ -1405,7 +1359,7 @@ function UploadRoute() {
             uploadId,
             validRows,
             targetTable,
-            1000,
+            500,
             (p) => {
               setAllSheetsProgress((prev) =>
                 prev

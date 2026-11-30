@@ -70,6 +70,48 @@ export interface ValidationError {
   rawData?: Record<string, unknown>;
 }
 
+export const SOFT_ERROR_TYPES = new Set([
+  "missing_address",
+  "invalid_precision",
+  "invalid_bank_account",
+  "missing_bank_account",
+  "missing_bank_name",
+  "wrong_isin",
+  "invalid_isin_format",
+  "missing_financial_data",
+  "invalid_email",
+  "invalid_client_code",
+  "duplicate_client_code",
+  "duplicate_boid_in_file",
+  "existing_boid",
+  "existing_boid_across_system",
+  "existing_client_code",
+  "net_mismatch",
+  "suspicious_net_mismatch",
+  "tax_calc_mismatch",
+  "tax_above_gross",
+  "net_above_gross",
+  "calculation_discrepancy",
+  "invalid_tds_rate",
+  "invalid_fiscal_year",
+  "invalid_payment_date",
+  "invalid_due_date",
+  "payment_before_due",
+  "negative_gross",
+  "negative_tax",
+  "negative_net",
+  "negative_shares",
+  "invalid_gross",
+  "invalid_tax",
+  "invalid_net",
+  "invalid_shares",
+  "missing_name",
+  "invalid_pan",
+  "invalid_nid",
+  "invalid_citizenship",
+  "invalid_payee_classification",
+]);
+
 export function summarizeValidationResults(errors: ValidationError[]): {
   errorCount: number;
   warningCount: number;

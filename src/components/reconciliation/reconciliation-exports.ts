@@ -14,6 +14,7 @@ export function buildReconciliationResultsPayload(
   report: ComprehensiveReconciliationReport | null,
   targetMatches?: ReconciliationMatch[],
   fallbackCompanyId?: string | null,
+  fallbackPayableType?: "dividend" | "interest" | "mutual_fund" | null,
 ) {
   const matchesToConvert = targetMatches || report?.matches || [];
   if (!matchesToConvert.length) return [];
@@ -55,12 +56,14 @@ export function buildReconciliationResultsPayload(
       fiscal_year: match.fiscalYear || null,
       payable_type:
         match.payableType ||
-        (report?.fileName?.toLowerCase().includes("debenture") ||
-        report?.fileName?.toLowerCase().includes("interest")
-          ? "interest"
-          : isBankStatement
+        fallbackPayableType ||
+        (/\bRMF\d*\b|mutual\s*fund/i.test(report?.fileName || "")
+          ? "mutual_fund"
+          : /debenture|interest/i.test(report?.fileName || "")
             ? "interest"
-            : "dividend"),
+            : isBankStatement
+              ? "interest"
+              : "dividend"),
       payable_id: payableId,
       payment_id: paymentId,
       batch_id: batchId,

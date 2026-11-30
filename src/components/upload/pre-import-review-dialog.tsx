@@ -65,6 +65,17 @@ export interface PreImportReviewDialogProps {
   isPosting: boolean;
 }
 
+function parseCleanNumber(val: unknown): number {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (val === undefined || val === null) return 0;
+  const cleaned = String(val)
+    .replace(/[,\s]/g, "")
+    .replace(/^(?:NPRs?|Rs\.?)/i, "");
+  if (!cleaned) return 0;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
 function fmtCurrency(val: number): string {
   return (
     "NPR " +
@@ -195,12 +206,12 @@ export function PreImportReviewDialog({
         }
         validRows++;
 
-        const g = Number(grossCol ? r[grossCol] : 0) || 0;
-        const cashT = Number(cashTaxCol ? r[cashTaxCol] : 0) || 0;
-        const bonT = Number(bonusTaxCol ? r[bonusTaxCol] : 0) || 0;
+        const g = parseCleanNumber(grossCol ? r[grossCol] : 0);
+        const cashT = parseCleanNumber(cashTaxCol ? r[cashTaxCol] : 0);
+        const bonT = parseCleanNumber(bonusTaxCol ? r[bonusTaxCol] : 0);
         const t = cashT + bonT;
-        const n = Number(netCol ? r[netCol] : 0) || 0;
-        const shares = Number(kittaCol ? r[kittaCol] : 0) || 0;
+        const n = parseCleanNumber(netCol ? r[netCol] : 0);
+        const shares = parseCleanNumber(kittaCol ? r[kittaCol] : 0);
 
         sourceGross += g;
         sourceTax += t;

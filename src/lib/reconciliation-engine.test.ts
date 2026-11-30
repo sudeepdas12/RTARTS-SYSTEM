@@ -207,4 +207,55 @@ describe("ReconciliationEngine Memory & Multi-Company Tests", () => {
     expect(exceptions.exceptions[0].type).toBe("UNMATCHED_BANK_DEBIT");
     expect(exceptions.exceptions[0].bankReference).toBe("FEE-QA-001");
   });
+
+  it("infers mutual_fund payableType for RMF unlinked entries instead of defaulting to interest", async () => {
+    const mockDb: any = {
+      from: (table: string) => {
+        const rows =
+          table === "companies"
+            ? [
+                {
+                  id: "comp-rmf1",
+                  company_type: "Mutual Fund",
+                  company_code: "RMF1",
+                  company_name: "RBB Mutual Fund 1",
+                },
+              ]
+            : [];
+        const query: any = {
+          select: () => query,
+          eq: () => query,
+          in: () => query,
+          or: () => query,
+          order: () => query,
+          range: () => query,
+          then: (resolve: any) => resolve({ data: rows, error: null }),
+        };
+        return query;
+      },
+    };
+
+    const report = await ReconciliationEngine.analyzeBankStatement(
+      [
+        {
+          id: "late-1",
+          date: "2026-10-05",
+          description: "Instruction: 02012610050017O4",
+          reference: "02012610050017O4",
+          instructionId: "02012610050017O4",
+          endToEndId: "82-83_DIV_RMF1",
+          debit: 261.25,
+          credit: 0,
+          balance: 0,
+          status: "RJCT",
+          fileName: "late return.xlsx",
+        } as any,
+      ],
+      { companyId: "comp-rmf1", client: mockDb, fileName: "late return.xlsx" },
+    );
+
+    expect(report.matches).toHaveLength(1);
+    expect(report.matches[0].payableType).toBe("mutual_fund");
+    expect(report.matches[0].endToEndId).toBe("82-83_DIV_RMF1");
+  });
 });

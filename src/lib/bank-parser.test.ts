@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { BankParser } from "./bank-parser";
+import * as XLSX from "xlsx";
+import { BankParser, classifyReconciliationFile } from "./bank-parser";
 
 // Helper to create a browser-compatible File mock
 function createMockFile(content: string, name: string): File {
@@ -248,5 +249,83 @@ describe("BankParser Comprehensive Unit Tests", () => {
     expect(provenance.transactions).toHaveLength(4);
     expect(provenance.statementMetadata?.isBalanced).toBe(true);
     expect(provenance.statementMetadata?.balanceDifference).toBe(0);
+  });
+
+  it("classifies RBB MF Electronic Account Statement named Cash Dividend as bank_statement and skips Excel SUM footers", async () => {
+    const stmtWb = XLSX.utils.book_new();
+    const stmtSheet = XLSX.utils.aoa_to_sheet([
+      ["", "", "ELECTRONIC ACCOUNT STATEMENT", "", "", "", "", ""],
+      [],
+      [],
+      ["", "Account Holder's Name:", "RBB MUTUAL FUND 2(CASH DIVIDEND)", "From:", "2026-07-17"],
+      ["", "Account Number:", "1700100002651001", "To:", "2026-10-27"],
+      [],
+      ["", "Account Interest Rate:", "0.0%", "Opening Balance:", "3,000.00"],
+      ["", "Accrued Interest:", "0.00", "Closing Balance:", "2,723,860.34"],
+      ["", "Currency Code:", "NPR"],
+      [],
+      [],
+      ["ID", "TRANSACTION DATE", "DESC 1", "DESC 2", "DESC 3", "WITHDRAW", "DEPOSIT", "BALANCE"],
+      ["", "2026-07-17", "Opening Balance", "-", "-", "-", "-", "3,000.00"],
+      [
+        "1",
+        "2026-10-27 00:00:00",
+        ": 1700100000037006",
+        "-",
+        "NRB CIRCULAR",
+        "-",
+        "2,720,860.34",
+        "2,723,860.34",
+      ],
+    ]);
+    XLSX.utils.book_append_sheet(stmtWb, stmtSheet, "Statement");
+    const stmtFile = new File(
+      [XLSX.write(stmtWb, { type: "array", bookType: "xlsx" })],
+      "RBB MF 2 Cash Dividend.xlsx",
+    );
+    expect(await classifyReconciliationFile(stmtFile)).toBe("bank_statement");
+
+    // Verify NCHL late return: dot date, endToEndId, A/c Status vs IPS Status, and SUM footer skip
+    const lateWb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      lateWb,
+      XLSX.utils.aoa_to_sheet([
+        [
+          "File Id",
+          "Settlement Date",
+          "Txn Id",
+          "endtoEndID",
+          "Txn Amt",
+          "Acct No",
+          "AcctName",
+          "A/c Status",
+          "IPS Status",
+        ],
+        [
+          1,
+          "2026.10.05",
+          "02012610050052WD",
+          "82-83_DIV_RMF1",
+          101.88,
+          "9011050001761",
+          "BISHNUDHAKAL",
+          "115",
+          "ACSC",
+        ],
+        ["", "", "", "", 101.88, "", "", "", ""], // Excel SUM footer row
+      ]),
+      "RBB LATE RTN",
+    );
+    const lateFile = new File(
+      [XLSX.write(lateWb, { type: "array", bookType: "xlsx" })],
+      "20261005 late rtn.xlsx",
+    );
+    const parsedLate = await BankParser.parseBankStatement(lateFile);
+    expect(parsedLate).toHaveLength(1);
+    expect(parsedLate[0].date).toBe("2026-10-05");
+    expect(parsedLate[0].accountNo).toBe("9011050001761");
+    expect(parsedLate[0].beneficiaryName).toBe("BISHNUDHAKAL");
+    expect(parsedLate[0].status).toBe("ACSC");
+    expect(parsedLate[0].endToEndId).toBe("82-83_DIV_RMF1");
   });
 });

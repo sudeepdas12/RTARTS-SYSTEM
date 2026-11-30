@@ -3,45 +3,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AlertCircle, AlertTriangle, CheckCircle, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ValidationError, ValidationEngine } from "@/lib/validation-engine";
-
-const SOFT_ERROR_TYPES = new Set([
-  "missing_address",
-  "invalid_precision",
-  "invalid_bank_account",
-  "missing_bank_account",
-  "missing_bank_name",
-  "wrong_isin",
-  "invalid_isin_format",
-  "missing_financial_data",
-  "invalid_email",
-  "invalid_client_code",
-  "duplicate_client_code",
-  "duplicate_boid_in_file",
-  "existing_boid",
-  "existing_boid_across_system",
-  "existing_client_code",
-  "net_mismatch",
-  "suspicious_net_mismatch",
-  "tax_calc_mismatch",
-  "tax_above_gross",
-  "net_above_gross",
-  "calculation_discrepancy",
-  "invalid_tds_rate",
-  "invalid_fiscal_year",
-  "invalid_payment_date",
-  "invalid_due_date",
-  "payment_before_due",
-  "negative_gross",
-  "negative_tax",
-  "negative_net",
-  "negative_shares",
-  "invalid_gross",
-  "invalid_tax",
-  "invalid_net",
-  "invalid_shares",
-  "missing_name",
-]);
+import { ValidationError, ValidationEngine, SOFT_ERROR_TYPES } from "@/lib/validation-engine";
 
 interface ValidationReportProps {
   errors: ValidationError[];
@@ -51,12 +13,10 @@ interface ValidationReportProps {
 export function ValidationReport({ errors, fileName = "import" }: ValidationReportProps) {
   if (errors.length === 0) return null;
 
-  const hardErrors = errors.filter((e) =>
-    e.severity ? e.severity === "error" : !SOFT_ERROR_TYPES.has(e.type),
+  const hardErrors = errors.filter(
+    (e) => !SOFT_ERROR_TYPES.has(e.type) && e.severity !== "warning",
   );
-  const softErrors = errors.filter((e) =>
-    e.severity ? e.severity === "warning" : SOFT_ERROR_TYPES.has(e.type),
-  );
+  const softErrors = errors.filter((e) => SOFT_ERROR_TYPES.has(e.type) || e.severity === "warning");
   const isBlocking = hardErrors.length > 0;
 
   const groupedErrors = errors.reduce(

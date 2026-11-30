@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { fetchAllRows } from "./services/database";
+import { fetchAllRows, fetchAllRowsParallel } from "./services/database";
 import { ParsedExcelData } from "./excel-parser";
 import { RECONCILIATION_TOLERANCE_NPR, BULK_CHUNK_SIZE } from "./constants";
 import { toPaisa, fromPaisa, roundToPaisa } from "./currency";
@@ -99,6 +99,7 @@ export interface ReconciliationMatch {
   matchSources?: string[]; // Track which sources matched: ['payable', 'payment', 'bank_statement']
   instructionId?: string;
   referenceId?: string;
+  endToEndId?: string;
   confidenceScore?: number;
   matchMethod?: ReconciliationMatchMethod;
   candidateCount?: number;
@@ -217,6 +218,42 @@ const getMappedValue = (
 const buildAmountKey = (amount: number) => amount.toFixed(2);
 const buildAccountAmountKey = (account: string, amount: number) =>
   `${normalizeAccountKey(account)}|${buildAmountKey(amount)}`;
+
+type NormalizedPayableType = "dividend" | "interest" | "mutual_fund";
+
+const normalizePayableType = (raw?: string | null): NormalizedPayableType | null => {
+  const s = String(raw || "")
+    .trim()
+    .toLowerCase();
+  if (!s) return null;
+  if (s === "mutual_fund_payables" || s === "mutual_fund" || s.includes("mutual")) {
+    return "mutual_fund";
+  }
+  if (s === "dividend_payables" || s === "dividend" || s.includes("dividend")) {
+    return "dividend";
+  }
+  if (
+    s === "interest_payables" ||
+    s === "interest" ||
+    s.includes("debenture") ||
+    s.includes("bond") ||
+    s.includes("coupon")
+  ) {
+    return "interest";
+  }
+  return null;
+};
+
+const inferTransactionPayableType = (
+  txn: Pick<BankTransaction, "endToEndId" | "description" | "fileName">,
+  fallbackType: NormalizedPayableType | null = null,
+): NormalizedPayableType | null => {
+  const hint = `${txn.endToEndId || ""} ${txn.description || ""} ${txn.fileName || ""}`;
+  if (/\bRMF\d*\b|MUTUAL\s*FUND|_MF\b|-MF-/i.test(hint)) return "mutual_fund";
+  if (/\bDEBENTURE\b|\bCOUPON\b|\bINTEREST\b|\bINT[_-]/i.test(hint)) return "interest";
+  if (/\bDIVIDEND\b|\bDIV\b/i.test(hint)) return fallbackType || "dividend";
+  return fallbackType;
+};
 
 export const ReconciliationEngine = {
   /**
@@ -400,10 +437,16 @@ export const ReconciliationEngine = {
     });
 
     const payablesByClientId = new Map<string, PayableRow[]>();
+    const payablesByAmount = new Map<string, PayableRow[]>();
+    const pushPayableAmt = (amt: number | null | undefined, row: PayableRow) => {
+      if (amt == null || amt <= 0) return;
+      const amtKey = buildAmountKey(amt);
+      if (!payablesByAmount.has(amtKey)) payablesByAmount.set(amtKey, []);
+      payablesByAmount.get(amtKey)!.push(row);
+    };
     payables.forEach((p: any) => {
       const key = p.client_id;
-      if (!payablesByClientId.has(key)) payablesByClientId.set(key, []);
-      payablesByClientId.get(key)!.push({
+      const rowObj: PayableRow = {
         id: p.id,
         company_id: p.company_id,
         client_id: p.client_id,
@@ -415,7 +458,24 @@ export const ReconciliationEngine = {
         days_count: p.days_count != null ? Number(p.days_count) : null,
         paid_amount: p.paid_amount != null ? Number(p.paid_amount) : null,
         remaining_amount: p.remaining_amount != null ? Number(p.remaining_amount) : null,
-      });
+      };
+      if (!payablesByClientId.has(key)) payablesByClientId.set(key, []);
+      payablesByClientId.get(key)!.push(rowObj);
+
+      const full = rowObj.net_payable;
+      pushPayableAmt(full, rowObj);
+      if (rowObj.remaining_amount && rowObj.remaining_amount > 0) {
+        pushPayableAmt(rowObj.remaining_amount, rowObj);
+      }
+      if (rowObj.payable_type === "interest" && full > 0) {
+        const storedDays = rowObj.days_count && rowObj.days_count > 0 ? rowObj.days_count : 365;
+        if (storedDays < 365) {
+          pushPayableAmt(Number(((full / storedDays) * 182).toFixed(2)), rowObj);
+        } else {
+          pushPayableAmt(Number(((full / 365.0) * 183).toFixed(2)), rowObj);
+          pushPayableAmt(Number(((full / 365.0) * 182).toFixed(2)), rowObj);
+        }
+      }
     });
 
     const paymentsByClientId = new Map<string, PaymentRow[]>();
@@ -691,8 +751,12 @@ export const ReconciliationEngine = {
             }
           }
         } else if (excelAmount > 0) {
-          // Fallback: match by exact amount across company payables when BOID is transferred/traded
-          const unassignedCandidates = payables.filter(
+          // Fallback: O(1) indexed amount lookup across company payables when BOID is transferred/traded
+          const unassignedCandidates = getAmountCandidatesWithTolerance(
+            payablesByAmount,
+            excelAmount,
+            Math.round(RECONCILIATION_TOLERANCE_NPR * 100),
+          ).filter(
             (p) =>
               !usedPayableIds.has(p.id) &&
               isCompanyAllowed(p.company_id) &&
@@ -1026,13 +1090,14 @@ export const ReconciliationEngine = {
 
     // Load data from DB in parallel with complete client joins and payment batches
     // Filter by company_ids when provided to prevent cross-company data leakage
-    const [payments, payables, batchesResult] = await Promise.all([
-      fetchAllRows<any>(async (from, to) => {
+    const [payments, payables, batchesResult, companiesResult] = await Promise.all([
+      fetchAllRowsParallel<any>(async (from, to) => {
         let q = (db as any)
           .from("payments")
           .select(
             "id,company_id,client_id,batch_id,net_amount,paid_amount,gross_amount,bank_name,bank_account_no,status,payable_type,payable_id,payment_date,payment_reference,connectips_ref,clients(id,boid,full_name,company_id,bank_name,bank_account_no)",
           )
+          .order("id", { ascending: true })
           .range(from, to);
         q = applyCompanyFilter(q);
         return await q;
@@ -1040,32 +1105,35 @@ export const ReconciliationEngine = {
 
       (async () => {
         const [divRows, intRows, mfRows] = await Promise.all([
-          fetchAllRows<any>(async (from, to) => {
+          fetchAllRowsParallel<any>(async (from, to) => {
             let q = (db as any)
               .from("dividend_payables")
               .select(
                 "id,company_id,client_id,net_payable,gross_dividend,payment_status,fiscal_year,bank_name,bank_account_no,paid_amount,remaining_amount,clients(id,boid,full_name,bank_name,bank_account_no)",
               )
+              .order("id", { ascending: true })
               .range(from, to);
             q = applyCompanyFilter(q);
             return await q;
           }),
-          fetchAllRows<any>(async (from, to) => {
+          fetchAllRowsParallel<any>(async (from, to) => {
             let q = (db as any)
               .from("interest_payables")
               .select(
                 "id,company_id,client_id,net_payable,gross_interest,days_count,payment_status,fiscal_year,bank_name,bank_account_no,paid_amount,remaining_amount,clients(id,boid,full_name,bank_name,bank_account_no)",
               )
+              .order("id", { ascending: true })
               .range(from, to);
             q = applyCompanyFilter(q);
             return await q;
           }),
-          fetchAllRows<any>(async (from, to) => {
+          fetchAllRowsParallel<any>(async (from, to) => {
             let q = (db as any)
               .from("mutual_fund_payables")
               .select(
                 "id,company_id,client_id,net_payable,payment_status,fiscal_year,bank_name,bank_account_no,paid_amount,remaining_amount,clients(id,boid,full_name,bank_name,bank_account_no)",
               )
+              .order("id", { ascending: true })
               .range(from, to);
             q = applyCompanyFilter(q);
             return await q;
@@ -1091,7 +1159,26 @@ export const ReconciliationEngine = {
         q = applyBatchCompanyFilter(q);
         return await q;
       }),
+
+      (async () => {
+        try {
+          let q = (db as any).from("companies").select("id,company_type,company_code,company_name");
+          if (targetCompanyIds.length === 1) q = q.eq("id", targetCompanyIds[0]);
+          else if (targetCompanyIds.length > 1) q = q.in("id", targetCompanyIds);
+          const { data } = await q;
+          return Array.isArray(data) ? data : [];
+        } catch {
+          return [];
+        }
+      })(),
     ]);
+
+    const companyTypesList = (Array.isArray(companiesResult) ? companiesResult : [])
+      .map((c: any) => normalizePayableType(c?.company_type || c?.company_name))
+      .filter((t): t is NormalizedPayableType => t !== null);
+    const uniqueCompanyTypes = Array.from(new Set(companyTypesList));
+    const defaultCompanyPayableType: NormalizedPayableType | null =
+      uniqueCompanyTypes.length === 1 ? uniqueCompanyTypes[0] : null;
 
     const paymentsList: any[] = Array.isArray(payments) ? payments : (payments as any)?.data || [];
     const payablesList: any[] = Array.isArray(payables) ? payables : (payables as any)?.data || [];
@@ -1378,6 +1465,8 @@ export const ReconciliationEngine = {
           difference: -Math.abs(Number(txn.debit) - Number(txn.credit)),
           status: "Pending",
           bankAccountNo: txn.accountNo || undefined,
+          payableType: inferTransactionPayableType(txn, defaultCompanyPayableType),
+          endToEndId: txn.endToEndId || undefined,
           transactionDate: txn.date || null,
           transactionDescription: `AMBIGUOUS: Both debit (${txn.debit}) and credit (${txn.credit}) are non-zero. Excluded from payable matching.`,
           sourceType: "bank_statement",
@@ -1421,6 +1510,8 @@ export const ReconciliationEngine = {
           status: "Pending",
           bankAccountNo: txn.accountNo || undefined,
           referenceId: txn.instructionId || txn.referenceId || undefined,
+          endToEndId: txn.endToEndId || undefined,
+          payableType: inferTransactionPayableType(txn, defaultCompanyPayableType),
           transactionDate: txn.date || null,
           transactionDescription: `EXCLUDED: ${catLabel} (${txn.description || "Non-payout transaction"}). Excluded from payable matching.`,
           sourceType: "bank_statement",
@@ -1617,9 +1708,21 @@ export const ReconciliationEngine = {
       }
 
       // 1e-desc. Match against Payables when unstructured narration embeds the payee full name + exact amount
-      if (!bestPayment && !matchedPayable && !txn.beneficiaryName && txn.description) {
+      // Uses indexed amount buckets (O(1)) instead of scanning all payables on every transaction
+      if (
+        !bestPayment &&
+        !matchedPayable &&
+        !txn.beneficiaryName &&
+        txn.description &&
+        amount > 0
+      ) {
         const descWords = ` ${normalizeWords(txn.description)} `;
-        const phraseCandidates = payablesList.filter((p) => {
+        const amtCandidates = getAmountCandidatesWithTolerance(
+          payablesByAmt,
+          amount,
+          Math.round(RECONCILIATION_TOLERANCE_NPR * 100),
+        );
+        const phraseCandidates = amtCandidates.filter((p) => {
           const holderWords = normalizeWords(p.clients?.full_name);
           if (holderWords.replace(/\s+/g, "").length < 6) return false;
           return (
@@ -1944,17 +2047,10 @@ export const ReconciliationEngine = {
               if (linkedPayable) summary.matchedFromPayable += 1;
               summary.matchedFromBank += 1;
 
-              const rawType =
-                linkedPayable?.payable_type ??
-                cp.payable_type ??
-                matchedBatch.payable_type ??
-                "interest";
               const normalizedType =
-                rawType === "dividend_payables" || rawType === "dividend"
-                  ? "dividend"
-                  : rawType === "interest_payables" || rawType === "interest"
-                    ? "interest"
-                    : "mutual_fund";
+                normalizePayableType(
+                  linkedPayable?.payable_type ?? cp.payable_type ?? matchedBatch.payable_type,
+                ) ?? inferTransactionPayableType(txn, defaultCompanyPayableType);
 
               matches.push({
                 id: `${parentTxnId}-batch-${childIdx + 1}`,
@@ -1985,6 +2081,7 @@ export const ReconciliationEngine = {
                 matchSources: childSources,
                 instructionId: cp.connectips_ref || txn.instructionId || undefined,
                 referenceId: cp.payment_reference || txn.referenceId || undefined,
+                endToEndId: txn.endToEndId || undefined,
                 confidenceScore: 95,
                 matchMethod: "batch_consolidation",
                 candidateCount: childPayments.length,
@@ -2149,20 +2246,10 @@ export const ReconciliationEngine = {
         payableId: matchedPayable?.id ?? bestPayment?.payable_id ?? null,
         batchId: matchedBatch?.id ?? null,
         fiscalYear: matchedPayable?.fiscal_year ?? (matchedBatch as any)?.fiscal_year ?? null,
-        payableType: (() => {
-          const raw =
-            matchedPayable?.payable_type ??
-            bestPayment?.payable_type ??
-            matchedBatch?.payable_type ??
-            "interest";
-          return raw === "dividend_payables" || raw === "dividend"
-            ? "dividend"
-            : raw === "interest_payables" || raw === "interest"
-              ? "interest"
-              : raw === "mutual_fund_payables" || raw === "mutual_fund"
-                ? "mutual_fund"
-                : "interest";
-        })(),
+        payableType:
+          normalizePayableType(
+            matchedPayable?.payable_type ?? bestPayment?.payable_type ?? matchedBatch?.payable_type,
+          ) ?? inferTransactionPayableType(txn, defaultCompanyPayableType),
         transactionDate: txn.date || null,
         transactionDescription: txn.instructionId
           ? `Instruction: ${txn.instructionId}`
@@ -2171,6 +2258,7 @@ export const ReconciliationEngine = {
         matchSources: matchSources.length > 0 ? matchSources : undefined,
         instructionId: txn.instructionId || undefined,
         referenceId: txn.referenceId || undefined,
+        endToEndId: txn.endToEndId || undefined,
         confidenceScore,
         matchMethod,
         candidateCount: matchMethod ? candidateCount || 1 : candidateCount,
