@@ -49,6 +49,9 @@ supabase/.branches/
 *.pid
 *.lnk
 
+# Generated build/CI reports (machine-local, never commit)
+.release-gate-report.json
+
 # Shareholder PII, bank statements & reconciliation files
 RBB Reconsilation/
 AGM/

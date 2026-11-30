@@ -58,6 +58,7 @@ import {
   LayoutGrid,
   PlusCircle,
   Zap,
+  Save,
 } from "lucide-react";
 import { type RejectedAccountItem } from "@/components/account-remediation-dialog";
 import { BankErrorUploadDialog } from "@/components/reconciliation/bank-error-upload-dialog";
@@ -100,6 +101,8 @@ function ReconciliationRoute() {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
+  /** True after a successful save for the current analysis — resets on clearActiveAnalysis */
+  const [hasSavedCurrentReport, setHasSavedCurrentReport] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [remediationDialogOpen, setRemediationDialogOpen] = useState(false);
   const [remediationItems, setRemediationItems] = useState<RejectedAccountItem[]>([]);
@@ -990,6 +993,7 @@ function ReconciliationRoute() {
         fallbackPayableType,
       );
       await ReconciliationService.saveResults(results);
+      setHasSavedCurrentReport(true);
       toast.success(`Saved ${results.length.toLocaleString()} reconciliation records.`);
       await loadHistory();
     } catch (error) {
@@ -1190,6 +1194,8 @@ function ReconciliationRoute() {
     setParsedFileStatuses([]);
     setVariantAlerts([]);
     setCurrentPage(1);
+    setHasSavedCurrentReport(false);
+    toast.info("Analysis cleared — ready for new files.");
   }, []);
 
   const toggleSelectMatch = (id: string) => {
@@ -1392,12 +1398,29 @@ function ReconciliationRoute() {
             <div className="flex flex-wrap gap-2">
               {canApply && (
                 <Button
-                  variant="secondary"
+                  variant={hasSavedCurrentReport ? "outline" : "secondary"}
                   size="sm"
                   onClick={handleSaveReconciliation}
-                  disabled={isSaving || isProcessing || isApplying}
+                  disabled={isSaving || isProcessing || isApplying || hasSavedCurrentReport}
+                  title={
+                    hasSavedCurrentReport
+                      ? "Already saved — start a new analysis to save again"
+                      : "Save reconciliation results as a draft"
+                  }
                 >
-                  {isSaving ? "Saving..." : "Save Reconciliation"}
+                  {isSaving ? (
+                    "Saving..."
+                  ) : hasSavedCurrentReport ? (
+                    <span className="flex items-center gap-1.5">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />
+                      Saved
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1.5">
+                      <Save className="h-3.5 w-3.5" />
+                      Save Reconciliation
+                    </span>
+                  )}
                 </Button>
               )}
               {canApply && (
