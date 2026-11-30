@@ -2,9 +2,13 @@ import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import type {
   ComprehensiveReconciliationReport,
+  ReconciliationExceptionItem,
   ReconciliationMatch,
 } from "@/lib/reconciliation-engine";
-import type { ReconciliationGroupedLot } from "@/lib/services/reconciliation.service";
+import type {
+  ReconciliationExceptionRow,
+  ReconciliationGroupedLot,
+} from "@/lib/services/reconciliation.service";
 
 const isUUID = (str: unknown): str is string =>
   typeof str === "string" &&
@@ -467,4 +471,193 @@ export function exportSelectedMatchesWorkbook(toExport: ReconciliationMatch[]) {
     `Reconciliation_Selected_${toExport.length}_${new Date().toISOString().split("T")[0]}.xlsx`,
   );
   toast.success(`Exported Excel workbook with ${toExport.length} selected records`);
+}
+
+export function exportExceptionsQueueWorkbook(exceptions: ReconciliationExceptionItem[]) {
+  if (!exceptions.length) {
+    toast.error("No exceptions to export");
+    return;
+  }
+
+  const rows: (string | number)[][] = [
+    [
+      "#",
+      "Exception ID",
+      "Type",
+      "Severity",
+      "BOID",
+      "Bank Reference",
+      "System Reference",
+      "Shareholder / Counterparty",
+      "Amount (NPR)",
+      "Variance (NPR)",
+      "Action Required",
+      "Status",
+      "Description",
+    ],
+  ];
+
+  exceptions.forEach((exc, idx) => {
+    rows.push([
+      idx + 1,
+      exc.id || "",
+      exc.type || "",
+      exc.severity || "",
+      exc.boid || "",
+      exc.bankReference || "",
+      exc.systemReference || "",
+      exc.shareholderName || "",
+      Number(Number(exc.amount ?? 0).toFixed(2)),
+      Number(Number(exc.varianceAmount ?? 0).toFixed(2)),
+      exc.actionRequired || "",
+      exc.status || "",
+      exc.description || "",
+    ]);
+  });
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"] = [
+    { wch: 6 },
+    { wch: 24 },
+    { wch: 24 },
+    { wch: 12 },
+    { wch: 20 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 28 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 44 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, "Exceptions Queue");
+  XLSX.writeFile(wb, `Reconciliation_Exceptions_${new Date().toISOString().split("T")[0]}.xlsx`);
+  toast.success(`Exported ${exceptions.length} reconciliation exception(s)`);
+}
+
+export function exportDurableExceptionsWorkbook(
+  exceptions: ReconciliationExceptionRow[],
+  profilesMap: Record<string, { id: string; full_name: string; email: string }> = {},
+) {
+  if (!exceptions.length) {
+    toast.error("No durable exceptions to export");
+    return;
+  }
+
+  const rows: (string | number)[][] = [
+    [
+      "#",
+      "Created At",
+      "Reference",
+      "Payable Type",
+      "Exception Reason",
+      "Notes",
+      "Amount (NPR)",
+      "Status",
+      "Assigned To",
+      "SLA Deadline",
+      "Resolution Notes",
+    ],
+  ];
+
+  exceptions.forEach((exc, idx) => {
+    const assignee = exc.assigned_to
+      ? profilesMap[exc.assigned_to]?.full_name || exc.assigned_to
+      : "Unassigned";
+    rows.push([
+      idx + 1,
+      exc.created_at ? new Date(exc.created_at).toISOString().split("T")[0] : "",
+      exc.source_reference || exc.id,
+      exc.payable_type || "",
+      exc.exception_reason || "",
+      exc.notes || "",
+      Number(Number(exc.amount ?? 0).toFixed(2)),
+      exc.status || "",
+      assignee,
+      exc.deadline ? String(exc.deadline).slice(0, 10) : "",
+      exc.resolution_notes || "",
+    ]);
+  });
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"] = [
+    { wch: 6 },
+    { wch: 14 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 36 },
+    { wch: 32 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 36 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, "Durable Exceptions");
+  XLSX.writeFile(wb, `Durable_Exceptions_${new Date().toISOString().split("T")[0]}.xlsx`);
+  toast.success(`Exported ${exceptions.length} durable exception(s)`);
+}
+
+export function exportVarianceApprovalsWorkbook(varianceRows: any[]) {
+  if (!varianceRows.length) {
+    toast.error("No variance approvals to export");
+    return;
+  }
+
+  const rows: (string | number)[][] = [
+    [
+      "#",
+      "Reconciliation Date",
+      "Reference",
+      "Payable Type",
+      "Shareholder",
+      "BOID",
+      "Expected Amount (NPR)",
+      "Actual Amount (NPR)",
+      "Difference (NPR)",
+      "Result",
+      "Matched By",
+      "Notes",
+    ],
+  ];
+
+  varianceRows.forEach((row, idx) => {
+    rows.push([
+      idx + 1,
+      row.reconciliation_date || "",
+      row.source_reference || row.id || "",
+      row.payable_type || "",
+      row.client?.full_name || "",
+      row.client?.boid || "",
+      Number(Number(row.expected_amount ?? 0).toFixed(2)),
+      Number(Number(row.actual_amount ?? 0).toFixed(2)),
+      Number(Number(row.difference ?? 0).toFixed(2)),
+      row.result || "",
+      row.matched_by || "",
+      row.notes || "",
+    ]);
+  });
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"] = [
+    { wch: 6 },
+    { wch: 16 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 28 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 40 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, "Variance Approvals");
+  XLSX.writeFile(wb, `Variance_Approvals_${new Date().toISOString().split("T")[0]}.xlsx`);
+  toast.success(`Exported ${varianceRows.length} variance approval record(s)`);
 }

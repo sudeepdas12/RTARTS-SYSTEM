@@ -17,6 +17,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ExcelParser } from "@/lib/excel-parser";
@@ -98,6 +99,7 @@ function ReconciliationRoute() {
   const [savedResults, setSavedResults] = useState<ReconciliationResultRow[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingProgress, setProcessingProgress] = useState<string | null>(null);
+  const [processingPercent, setProcessingPercent] = useState<number | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -429,14 +431,62 @@ function ReconciliationRoute() {
     }
   };
 
+  const warnIfLargeFiles = (files: File[]) => {
+    const LARGE_FILE_BYTES = 5 * 1024 * 1024;
+    const largeFiles = files.filter((f) => f.size > LARGE_FILE_BYTES);
+    if (largeFiles.length > 0) {
+      const names = largeFiles
+        .map((f) => `${f.name} (${(f.size / (1024 * 1024)).toFixed(1)} MB)`)
+        .join(", ");
+      toast.warning(
+        `Large file detected: ${names}. Analysis may take 30–60 seconds — please keep this tab open.`,
+        { duration: 7000 },
+      );
+    }
+  };
+
+  const warnIfSchemeMismatch = (
+    txns: Array<{ endToEndId?: string; description?: string }>,
+    targetCompanyId: string,
+  ) => {
+    const selectedCompany = companiesList.find((c) => c.id === targetCompanyId);
+    if (!selectedCompany) return;
+    const selectedCode = (selectedCompany.company_code || "").toUpperCase();
+    const otherCodes = companiesList
+      .filter((c) => c.id !== targetCompanyId && c.company_code)
+      .map((c) => c.company_code.toUpperCase());
+
+    const detectedOtherCounts = new Map<string, number>();
+    const sampleSize = Math.min(txns.length, 300);
+    for (let i = 0; i < sampleSize; i++) {
+      const text = `${txns[i].endToEndId || ""} ${txns[i].description || ""}`.toUpperCase();
+      if (!text.trim()) continue;
+      if (selectedCode && text.includes(selectedCode)) continue;
+      for (const code of otherCodes) {
+        if (code.length >= 3 && new RegExp(`\\b${code}\\b`).test(text)) {
+          detectedOtherCounts.set(code, (detectedOtherCounts.get(code) || 0) + 1);
+        }
+      }
+    }
+    const topMismatch = Array.from(detectedOtherCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+    if (topMismatch && topMismatch[1] >= 3) {
+      toast.warning(
+        `Scheme mismatch warning: uploaded transactions reference "${topMismatch[0]}" (${topMismatch[1]} sampled rows) while "${selectedCompany.company_code}" is selected.`,
+        { duration: 9000 },
+      );
+    }
+  };
+
   const processExcelFiles = async (files: File[], overrideCompanyId?: string) => {
     if (!files.length) return;
     if (!canApply) {
       toast.error("Unauthorized: Read-only accounts cannot upload files for reconciliation.");
       return;
     }
+    warnIfLargeFiles(files);
 
     setIsProcessing(true);
+    setProcessingPercent(10);
     setProcessingProgress(
       files.length > 1
         ? `Classifying and analyzing ${files.length} files...`
@@ -492,8 +542,10 @@ function ReconciliationRoute() {
             statementMetadata,
           } = await BankParser.parseMultipleFilesWithProvenance(bankFiles, {
             includeCircularSweeps: true,
-            onProgress: (cur, tot, name) =>
-              setProcessingProgress(`Analyzing settlement report ${cur} of ${tot}: ${name}`),
+            onProgress: (cur, tot, name) => {
+              setProcessingProgress(`Analyzing settlement report ${cur} of ${tot}: ${name}`);
+              setProcessingPercent(15 + Math.round((cur / Math.max(tot, 1)) * 35));
+            },
           });
 
           setParsedFileStatuses(fileStatuses);
@@ -519,6 +571,7 @@ function ReconciliationRoute() {
           }
 
           if (transactions.length > 0) {
+            warnIfSchemeMismatch(transactions, targetCompany);
             // Only actual bank account statements (which carry opening/closing balances) belong in
             // the immutable bank ledger; NCHL ConnectIPS / late-return detail files are analyzed
             // against Payables, Payments & Bank Statements without polluting bank statement outflows/BRS.
@@ -530,6 +583,7 @@ function ReconciliationRoute() {
               const hasAccountBalances =
                 meta?.openingBalance !== undefined || meta?.closingBalance !== undefined;
               if (!hasAccountBalances) continue;
+              setProcessingPercent(65);
               setProcessingProgress(`Persisting ledger for ${file.name}...`);
               await ReconciliationService.ingestBankStatementFile(
                 targetCompany,
@@ -539,6 +593,7 @@ function ReconciliationRoute() {
               );
             }
 
+            setProcessingPercent(80);
             setProcessingProgress("Performing 5-way multi-source reconciliation...");
             const rep = await ReconciliationEngine.analyzeBankStatement(transactions, {
               fileName: bankFiles.map((f) => f.name).join(", "),
@@ -546,6 +601,7 @@ function ReconciliationRoute() {
               expandConsolidatedBatches: true,
               metadata: statementMetadata,
             });
+            setProcessingPercent(100);
             setReport(rep);
             toast.success(
               `Successfully analyzed ${bankFiles.length} settlement file(s) with ${transactions.length.toLocaleString()} total transactions${duplicateCount > 0 ? ` (${duplicateCount} duplicate files skipped)` : ""}`,
@@ -567,11 +623,14 @@ function ReconciliationRoute() {
       // Default: parse as multi-file Excel records
       const parsedData = await ExcelParser.parseMultipleFiles(registryFiles, (cur, tot, name) => {
         setProcessingProgress(`Parsing Excel workbook ${cur} of ${tot}: ${name}`);
+        setProcessingPercent(15 + Math.round((cur / Math.max(tot, 1)) * 45));
       });
+      setProcessingPercent(70);
       setProcessingProgress("Matching shareholder records against database...");
       const rep = await ReconciliationEngine.analyzeParsedExcel(parsedData, {
         companyIds: reconCompanyIds.length > 0 ? reconCompanyIds : undefined,
       });
+      setProcessingPercent(100);
       setReport(rep);
       setParsedFileStatuses(
         registryFiles.map((f) => ({
@@ -594,6 +653,7 @@ function ReconciliationRoute() {
     } finally {
       setIsProcessing(false);
       setProcessingProgress(null);
+      setProcessingPercent(null);
     }
   };
 
@@ -602,8 +662,10 @@ function ReconciliationRoute() {
 
     const targetCompany = resolveTargetCompany(files, true, overrideCompanyId);
     if (!targetCompany) return;
+    warnIfLargeFiles(files);
 
     setIsProcessing(true);
+    setProcessingPercent(10);
     setProcessingProgress(
       files.length > 1
         ? `Preparing ${files.length} bank statements...`
@@ -620,8 +682,10 @@ function ReconciliationRoute() {
         statementMetadata,
       } = await BankParser.parseMultipleFilesWithProvenance(files, {
         includeCircularSweeps: true,
-        onProgress: (cur, tot, name) =>
-          setProcessingProgress(`Parsing bank statement ${cur} of ${tot}: ${name}`),
+        onProgress: (cur, tot, name) => {
+          setProcessingProgress(`Parsing bank statement ${cur} of ${tot}: ${name}`);
+          setProcessingPercent(15 + Math.round((cur / Math.max(tot, 1)) * 35));
+        },
       });
 
       setParsedFileStatuses(fileStatuses);
@@ -646,11 +710,13 @@ function ReconciliationRoute() {
       }
 
       if (transactions.length > 0) {
+        warnIfSchemeMismatch(transactions, targetCompany);
         // Persist into immutable bank ledger per file with provenance (fail closed)
         for (const file of files) {
           const fileTxns = perFileTransactions.get(file) || [];
           if (fileTxns.length === 0) continue;
           const fileStatus = fileStatuses.find((s) => s.fileName === file.name);
+          setProcessingPercent(65);
           setProcessingProgress(`Persisting ledger for ${file.name}...`);
           await ReconciliationService.ingestBankStatementFile(
             targetCompany,
@@ -660,6 +726,7 @@ function ReconciliationRoute() {
           );
         }
 
+        setProcessingPercent(80);
         setProcessingProgress("Matching statement transactions with disbursements & payouts...");
         const rep = await ReconciliationEngine.analyzeBankStatement(transactions, {
           fileName: files.map((f) => f.name).join(", "),
@@ -667,6 +734,7 @@ function ReconciliationRoute() {
           expandConsolidatedBatches: true,
           metadata: statementMetadata,
         });
+        setProcessingPercent(100);
         setReport(rep);
         toast.success(
           `Successfully analyzed ${files.length} statement file(s) with ${transactions.length.toLocaleString()} total transactions${duplicateCount > 0 ? ` (${duplicateCount} duplicate files skipped)` : ""}`,
@@ -682,6 +750,7 @@ function ReconciliationRoute() {
     } finally {
       setIsProcessing(false);
       setProcessingProgress(null);
+      setProcessingPercent(null);
     }
   };
 
@@ -1373,13 +1442,23 @@ function ReconciliationRoute() {
 
       {processingProgress && (
         <Alert className="bg-primary/5 border-primary/20 text-primary py-3">
-          <div className="flex items-center gap-2.5">
-            <RefreshCw className="w-4 h-4 animate-spin text-primary shrink-0" />
-            <div className="flex flex-col gap-0.5">
-              <span className="font-semibold text-xs tracking-tight">Processing Files...</span>
-              <AlertDescription className="text-xs text-muted-foreground font-mono">
+          <div className="flex items-start gap-2.5 w-full">
+            <RefreshCw className="w-4 h-4 animate-spin text-primary shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-1 flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-xs tracking-tight">Processing Files...</span>
+                {processingPercent !== null && (
+                  <span className="text-[11px] font-mono font-semibold text-primary">
+                    {processingPercent}%
+                  </span>
+                )}
+              </div>
+              <AlertDescription className="text-xs text-muted-foreground font-mono truncate">
                 {processingProgress}
               </AlertDescription>
+              {processingPercent !== null && (
+                <Progress value={processingPercent} className="h-1.5 mt-1" />
+              )}
             </div>
           </div>
         </Alert>

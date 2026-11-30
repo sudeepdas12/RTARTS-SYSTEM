@@ -83,6 +83,20 @@ describe("Query Pagination and Safety Limits", () => {
         /Query safety threshold exceeded: Dataset contains more than 3,000 records/,
       );
     });
+
+    it("preserves exact page order even when concurrent waves resolve out of order", async () => {
+      const delays: Record<number, number> = { 0: 35, 10: 5, 20: 20, 30: 1 };
+      const queryFn = vi.fn().mockImplementation(async (from: number) => {
+        await new Promise((r) => setTimeout(r, delays[from] ?? 0));
+        if (from >= 35) return { data: [], error: null };
+        const len = from === 30 ? 5 : 10;
+        const rows = Array.from({ length: len }, (_, i) => ({ id: from + i }));
+        return { data: rows, error: null };
+      });
+
+      const results = await fetchAllRowsParallel<{ id: number }>(queryFn, 10, 1000, 4);
+      expect(results.map((r) => r.id)).toEqual(Array.from({ length: 35 }, (_, i) => i));
+    });
   });
 
   describe("PaymentService.getLineItems and getAllLineItemsForExport", () => {

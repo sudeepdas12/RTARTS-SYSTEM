@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { CheckCircle2, Info, ShieldAlert, Sparkles, Wrench } from "lucide-react";
+import { CheckCircle2, Download, Info, ShieldAlert, Sparkles, Wrench } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
+import { exportExceptionsQueueWorkbook } from "@/components/reconciliation/reconciliation-exports";
 import type { ReconciliationExceptionItem, ReconciliationMatch } from "@/lib/reconciliation-engine";
 import {
   clusterReconciliationExceptions,
@@ -74,6 +75,19 @@ export function ReconciliationExceptionQueueTab({
 
   return (
     <TabsContent value="exceptions" className="m-0 space-y-4 max-h-[600px] overflow-y-auto pr-1">
+      {exceptionsSummary.exceptions.length > 0 && (
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs"
+            onClick={() => exportExceptionsQueueWorkbook(exceptionsSummary.exceptions)}
+          >
+            <Download className="w-3.5 h-3.5 mr-1.5" />
+            Export Exceptions ({exceptionsSummary.exceptions.length})
+          </Button>
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="p-3 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 rounded-lg">
           <p className="text-xs text-red-600 dark:text-red-400 font-medium">

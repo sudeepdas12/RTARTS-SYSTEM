@@ -35,8 +35,12 @@ import {
   ReconciliationExceptionRow,
   ReconciliationService,
 } from "@/lib/services/reconciliation.service";
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import {
+  exportDurableExceptionsWorkbook,
+  exportVarianceApprovalsWorkbook,
+} from "@/components/reconciliation/reconciliation-exports";
 
 export interface DurableExceptionsWorkbenchProps {
   selectedCompanyIds: string[];
@@ -220,6 +224,16 @@ export function DurableExceptionsWorkbench({
               </Select>
               <Button
                 size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                disabled={exceptions.length === 0}
+                onClick={() => exportDurableExceptionsWorkbook(exceptions, profilesMap)}
+              >
+                <Download className="w-3.5 h-3.5 mr-1.5" />
+                Export Excel
+              </Button>
+              <Button
+                size="sm"
                 variant="ghost"
                 onClick={() => {
                   refetchExc();
@@ -358,15 +372,29 @@ export function DurableExceptionsWorkbench({
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-primary" />
-            Maker-Checker Variance Approvals
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Partial/variance matches flagged for Checker sign-off (
-            <code>approve_reconciliation_variance_atomic</code> — Admin / Supervisor with strict
-            Maker ≠ Checker).
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-primary" />
+                Maker-Checker Variance Approvals
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Partial/variance matches flagged for Checker sign-off (
+                <code>approve_reconciliation_variance_atomic</code> — Admin / Supervisor with strict
+                Maker ≠ Checker).
+              </CardDescription>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              disabled={varianceRows.length === 0}
+              onClick={() => exportVarianceApprovalsWorkbook(varianceRows)}
+            >
+              <Download className="w-3.5 h-3.5 mr-1.5" />
+              Export Excel
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           <div className="border rounded-lg overflow-hidden">

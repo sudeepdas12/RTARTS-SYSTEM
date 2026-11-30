@@ -2219,10 +2219,20 @@ function MutualFundPage() {
                       {(listError as Error)?.message || "Database query timed out"}
                     </TableCell>
                   </TableRow>
+                ) : isLoading && pageItems.length === 0 ? (
+                  Array.from({ length: 6 }).map((_, i) => (
+                    <TableRow key={`mf-skeleton-${i}`}>
+                      {Array.from({ length: 12 }).map((__, j) => (
+                        <TableCell key={j}>
+                          <div className="h-4 w-full animate-pulse rounded bg-muted" />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))
                 ) : pageItems.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={12} className="py-12 text-center text-muted-foreground">
-                      {isLoading ? "Loading mutual fund payables..." : "No mutual fund payables."}
+                      No mutual fund payables.
                     </TableCell>
                   </TableRow>
                 ) : (
