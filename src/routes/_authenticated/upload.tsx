@@ -22,6 +22,7 @@ import {
 import { ValidationEngine, ValidationError, SOFT_ERROR_TYPES } from "@/lib/validation-engine";
 import { ValidationReport } from "@/components/upload/validation-report";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
@@ -143,6 +144,7 @@ function UploadRoute() {
   const canWrite = isAdmin || hasAny(["admin", "finance_operator"]);
 
   const [file, setFile] = useState<File | null>(null);
+  const [convertPreetiOnUpload, setConvertPreetiOnUpload] = useState(false);
   const [showPreImportReview, setShowPreImportReview] = useState(false);
   const [importReviewMode, setImportReviewMode] = useState<"single" | "all">("single");
   const [loadedTaxRules, setLoadedTaxRules] = useState<any[]>([]);
@@ -436,6 +438,7 @@ function UploadRoute() {
 
   const handleFileSelect = async (selectedFile: File) => {
     setFile(selectedFile);
+    setConvertPreetiOnUpload(false);
     setIsParsing(true);
     setProgress(null);
     setAllSheetsProgress(null);
@@ -653,6 +656,7 @@ function UploadRoute() {
       isPreCalculated: sheet?.isPreCalculated,
       isRawInputFile: sheet?.isRawInputFile,
       daysCount: effectiveDaysCount,
+      preetiEncodedText: convertPreetiOnUpload,
     };
   }
 
@@ -1458,6 +1462,7 @@ function UploadRoute() {
 
   const reset = () => {
     setFile(null);
+    setConvertPreetiOnUpload(false);
     setParsedData(null);
     setProgress(null);
     setAllSheetsProgress(null);
@@ -1733,6 +1738,20 @@ function UploadRoute() {
               </div>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
+              <div
+                className="flex items-center gap-1.5 px-1"
+                title="Use only when client text in this file uses the Preeti font encoding."
+              >
+                <Checkbox
+                  id="preeti-upload"
+                  checked={convertPreetiOnUpload}
+                  disabled={isImporting || isValidating}
+                  onCheckedChange={(checked) => setConvertPreetiOnUpload(checked === true)}
+                />
+                <Label htmlFor="preeti-upload" className="cursor-pointer text-xs whitespace-nowrap">
+                  Preeti text
+                </Label>
+              </div>
               {parsedData.sheets.length > 1 && (
                 <Select
                   value={selectedSheetIndex.toString()}

@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter } from "@/components/ui/sheet";
@@ -75,6 +76,7 @@ import { ShareholderNoticeDialog } from "@/components/shareholder-notice-dialog"
 import { ShareholderNoticeService } from "@/lib/services/shareholder-notice.service";
 import { normalizeBoid } from "@/lib/validation-engine";
 import { smartClassify } from "@/lib/services/smart-classifier";
+import { convertPreetiText } from "@/lib/preeti-text";
 
 const VALID_HOLDER_TYPES = new Set<Holder>([
   "Natural Person - Public",
@@ -460,6 +462,8 @@ function ClientsPage() {
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
   const [importTargetCompanyId, setImportTargetCompanyId] = useState<string>("");
   const [isImportingFile, setIsImportingFile] = useState(false);
+  const [convertPreetiOnImport, setConvertPreetiOnImport] = useState(false);
+  const [convertPreetiOnForm, setConvertPreetiOnForm] = useState(false);
 
   const handleCounterLookup = async (queryToSearch?: string) => {
     const raw = (queryToSearch !== undefined ? queryToSearch : counterQuery).trim();
@@ -817,11 +821,13 @@ function ClientsPage() {
   function openNew() {
     setEditing(null);
     setForm(emptyForm);
+    setConvertPreetiOnForm(false);
     setSheetOpen(true);
   }
 
   function openEdit(c: Client) {
     setEditing(c);
+    setConvertPreetiOnForm(false);
     setForm({
       client_code: c.client_code,
       client_id: c.client_id ?? "",
@@ -884,6 +890,9 @@ function ClientsPage() {
       const panNo = form.pan_no.trim() || null;
       const citizenshipNo = form.citizenship_no.trim() || null;
       const kittaVal = form.kitta !== "" ? Number(form.kitta) : 0;
+      const textValue = (value: string) =>
+        convertPreetiOnForm ? convertPreetiText(value.trim()) : value.trim();
+      const optionalTextValue = (value: string) => textValue(value) || null;
       const cleanBoid = normalizeBoid(form.boid);
       if (cleanBoid && cleanBoid.length > 20) {
         throw new Error("BOID or folio identifier cannot exceed 20 characters.");
@@ -892,12 +901,12 @@ function ClientsPage() {
         client_code: form.client_code.trim(),
         client_id: form.client_id.trim() || null,
         company_id: form.company_id || null,
-        full_name: form.full_name.trim(),
-        father_name: form.father_name.trim() || null,
-        grandfather_name: form.grandfather_name.trim() || null,
+        full_name: textValue(form.full_name),
+        father_name: optionalTextValue(form.father_name),
+        grandfather_name: optionalTextValue(form.grandfather_name),
         date_of_birth: form.date_of_birth.trim() || null,
         gender: form.gender.trim() || null,
-        occupation: form.occupation.trim() || null,
+        occupation: optionalTextValue(form.occupation),
         boid: cleanBoid,
         kitta: kittaVal,
         holder_type: form.holder_type,
@@ -908,16 +917,16 @@ function ClientsPage() {
         citizenship_no: citizenshipNo,
         pan_or_citizenship: panNo || citizenshipNo || form.pan_or_citizenship.trim() || null,
         nid_number: form.nid_number.trim() || null,
-        address: form.address.trim() || null,
-        province: form.province.trim() || null,
-        district: form.district.trim() || null,
-        municipality: form.municipality.trim() || null,
+        address: optionalTextValue(form.address),
+        province: optionalTextValue(form.province),
+        district: optionalTextValue(form.district),
+        municipality: optionalTextValue(form.municipality),
         phone: form.phone.trim() || null,
         email: form.email.trim() || null,
-        bank_name: form.bank_name.trim() || null,
-        bank_branch: form.bank_branch.trim() || null,
+        bank_name: optionalTextValue(form.bank_name),
+        bank_branch: optionalTextValue(form.bank_branch),
         bank_account_no: form.bank_account_no.trim() || null,
-        account_type: form.account_type.trim() || null,
+        account_type: optionalTextValue(form.account_type),
         residency: form.residency,
         verification_status: form.verification_status,
         status: form.status,
@@ -960,6 +969,7 @@ function ClientsPage() {
       );
       setSheetOpen(false);
       setEditing(null);
+      setConvertPreetiOnForm(false);
     },
     onError: (e: any) => {
       toast.error(e.message || "Failed to save client");
@@ -1135,8 +1145,13 @@ function ClientsPage() {
 
   const handleImport = async (file: File, explicitCompanyId?: string) => {
     setIsImportingFile(true);
+    let waitingForCompanySelection = false;
     try {
       const rows = await importFromExcel<Record<string, unknown>>(file);
+      const normalizeImportedText = (value: unknown) => {
+        const text = String(value ?? "").trim();
+        return convertPreetiOnImport ? convertPreetiText(text) : text;
+      };
       const hasAnyRowCompany = rows.some((r) =>
         Boolean(getClientField(r, "company_id", "company_code", "companycode", "company")),
       );
@@ -1155,6 +1170,7 @@ function ClientsPage() {
         );
         setPendingImportFile(file);
         setImportTargetCompanyId(filenameMatch?.id ?? companies[0]?.id ?? "");
+        waitingForCompanySelection = true;
         setIsImportingFile(false);
         return;
       }
@@ -1192,7 +1208,7 @@ function ClientsPage() {
 
           if (!rawName) return null;
 
-          const trimmedName = String(rawName).trim();
+          const trimmedName = normalizeImportedText(rawName);
           const fatherName = getClientField(
             r,
             "father_name",
@@ -1201,7 +1217,7 @@ function ClientsPage() {
             "fathers_name",
             "father",
           );
-          const trimmedFather = fatherName ? String(fatherName).trim() : null;
+          const trimmedFather = fatherName ? normalizeImportedText(fatherName) : null;
           const grandfatherName = getClientField(
             r,
             "grandfather_name",
@@ -1210,7 +1226,9 @@ function ClientsPage() {
             "grandfathers_name",
             "grandfather",
           );
-          const trimmedGrandfather = grandfatherName ? String(grandfatherName).trim() : null;
+          const trimmedGrandfather = grandfatherName
+            ? normalizeImportedText(grandfatherName)
+            : null;
 
           const pan = getClientField(r, "pan_no", "panno", "pan", "pan_number")
             ? String(getClientField(r, "pan_no", "panno", "pan", "pan_number")).trim()
@@ -1324,12 +1342,9 @@ function ClientsPage() {
             father_name: trimmedFather,
             grandfather_name: trimmedGrandfather,
             date_of_birth: parseClientDate(getClientField(r, "date_of_birth", "dob")),
-            gender: getClientField(r, "gender", "sex")
-              ? String(getClientField(r, "gender", "sex")).trim()
-              : null,
-            occupation: getClientField(r, "occupation", "profession")
-              ? String(getClientField(r, "occupation", "profession")).trim()
-              : null,
+            gender: normalizeImportedText(getClientField(r, "gender", "sex")) || null,
+            occupation:
+              normalizeImportedText(getClientField(r, "occupation", "profession")) || null,
             boid: cleanBoid,
             kitta: numericKitta,
             holder_type: safeHolderType,
@@ -1345,16 +1360,16 @@ function ClientsPage() {
               ? String(getClientField(r, "nid_number", "nid", "national_id")).trim()
               : null,
             address: getClientField(r, "address", "location")
-              ? String(getClientField(r, "address", "location")).trim()
+              ? normalizeImportedText(getClientField(r, "address", "location"))
               : null,
             province: getClientField(r, "province", "state")
-              ? String(getClientField(r, "province", "state")).trim()
+              ? normalizeImportedText(getClientField(r, "province", "state"))
               : null,
             district: getClientField(r, "district")
-              ? String(getClientField(r, "district")).trim()
+              ? normalizeImportedText(getClientField(r, "district"))
               : null,
             municipality: getClientField(r, "municipality", "city")
-              ? String(getClientField(r, "municipality", "city")).trim()
+              ? normalizeImportedText(getClientField(r, "municipality", "city"))
               : null,
             phone: phoneVal ? String(phoneVal).trim() : null,
             email: getClientField(r, "email", "email_address")
@@ -1362,14 +1377,14 @@ function ClientsPage() {
               : null,
             bank_code: bankCodeVal ? String(bankCodeVal).trim() : null,
             bank_name: getClientField(r, "bank_name", "bankname", "bank")
-              ? String(getClientField(r, "bank_name", "bankname", "bank")).trim()
+              ? normalizeImportedText(getClientField(r, "bank_name", "bankname", "bank"))
               : null,
             bank_branch: getClientField(r, "bank_branch", "branch")
-              ? String(getClientField(r, "bank_branch", "branch")).trim()
+              ? normalizeImportedText(getClientField(r, "bank_branch", "branch"))
               : null,
             bank_account_no: bankAccVal ? String(bankAccVal).trim() : null,
             account_type: getClientField(r, "account_type")
-              ? String(getClientField(r, "account_type")).trim()
+              ? normalizeImportedText(getClientField(r, "account_type"))
               : null,
             residency: (getClientField(r, "residency") as Residency) ?? null,
             verification_status:
@@ -1412,6 +1427,7 @@ function ClientsPage() {
       toast.error(msg);
     } finally {
       setIsImportingFile(false);
+      if (!waitingForCompanySelection) setConvertPreetiOnImport(false);
     }
   };
 
@@ -1421,7 +1437,7 @@ function ClientsPage() {
         title="Clients & Shareholders"
         description="Master register of shareholders, debenture holders, and institutional unit holders with tax classifications."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <Button variant="outline" size="sm" onClick={handleExport} className="hover-lift">
               <Download className="mr-2 h-4 w-4" /> Export
             </Button>
@@ -1450,6 +1466,22 @@ function ClientsPage() {
                 >
                   <Mail className="mr-2 h-4 w-4" /> Send KYC Notices
                 </Button>
+                <div
+                  className="flex items-center gap-1.5 px-1"
+                  title="Use only when client text in this spreadsheet uses the Preeti font encoding."
+                >
+                  <Checkbox
+                    id="preeti-client-import"
+                    checked={convertPreetiOnImport}
+                    onCheckedChange={(checked) => setConvertPreetiOnImport(checked === true)}
+                  />
+                  <Label
+                    htmlFor="preeti-client-import"
+                    className="cursor-pointer text-xs whitespace-nowrap"
+                  >
+                    Preeti text
+                  </Label>
+                </div>
                 <Button
                   variant="outline"
                   size="sm"
@@ -2061,7 +2093,10 @@ function ClientsPage() {
         open={sheetOpen}
         onOpenChange={(o) => {
           setSheetOpen(o);
-          if (!o) setEditing(null);
+          if (!o) {
+            setEditing(null);
+            setConvertPreetiOnForm(false);
+          }
         }}
       >
         <SheetContent
@@ -2076,6 +2111,24 @@ function ClientsPage() {
           </SheetHeader>
 
           <div className="flex-1 overflow-y-auto px-6 pb-6 space-y-4">
+            <div className="mt-4 flex items-start gap-2 rounded-md border p-3">
+              <Checkbox
+                id="preeti-client-form"
+                checked={convertPreetiOnForm}
+                onCheckedChange={(checked) => setConvertPreetiOnForm(checked === true)}
+                className="mt-0.5"
+              />
+              <div className="space-y-0.5">
+                <Label htmlFor="preeti-client-form" className="cursor-pointer text-sm">
+                  Convert Preeti text when saving
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Enable only for Preeti-encoded text. Names, occupation, address, location, and
+                  bank text are converted; codes, IDs, numbers, and contact identifiers are left
+                  unchanged.
+                </p>
+              </div>
+            </div>
             {editing?.needs_review && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5 mt-4">
                 <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
@@ -2636,7 +2689,10 @@ function ClientsPage() {
       <Dialog
         open={!!pendingImportFile}
         onOpenChange={(o) => {
-          if (!o && !isImportingFile) setPendingImportFile(null);
+          if (!o && !isImportingFile) {
+            setPendingImportFile(null);
+            setConvertPreetiOnImport(false);
+          }
         }}
       >
         <DialogContent className="max-w-md">
@@ -2672,7 +2728,10 @@ function ClientsPage() {
             <Button
               variant="outline"
               disabled={isImportingFile}
-              onClick={() => setPendingImportFile(null)}
+              onClick={() => {
+                setPendingImportFile(null);
+                setConvertPreetiOnImport(false);
+              }}
             >
               Cancel
             </Button>

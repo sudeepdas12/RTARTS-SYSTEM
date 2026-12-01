@@ -13,6 +13,7 @@ import {
   loadTaxRules,
   type TaxRule,
 } from "./tax-rules.service";
+import { convertPreetiClientFields } from "@/lib/preeti-text";
 import { normalizeNID } from "@/lib/validation-engine";
 
 const EDGE_CHUNK_TIMEOUT_MS = 60000;
@@ -442,6 +443,7 @@ export const ImportService = {
       userId?: string;
       isPreCalculated?: boolean;
       isRawInputFile?: boolean;
+      preetiEncodedText?: boolean;
       daysCount?: number;
       dayCountConvention?: string;
       faceValue?: number;
@@ -496,6 +498,10 @@ export const ImportService = {
         );
       });
     });
+
+    if (options?.preetiEncodedText) {
+      chunkData = chunkData.map((row) => convertPreetiClientFields(row));
+    }
 
     if (options?.fileHash && !(sharedContext as any)?.duplicateChecked) {
       if (sharedContext) (sharedContext as any).duplicateChecked = true;
