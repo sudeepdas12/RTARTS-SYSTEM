@@ -6,21 +6,30 @@
 
 All database-changing SQL belongs in this directory:
 
-- `migrations/` — ordered, immutable schema and data migrations applied by the Supabase CLI.
-- `migrations_archive/` — historical pre-consolidation migrations retained for audit traceability.
-- `seed.sql` — local-development seed data only.
+- `migrations/` — clean, ordered schema migrations applied by the Supabase CLI, anchored by the unified authoritative baseline [`20261210000001_unified_schema.sql`](migrations/20261210000001_unified_schema.sql).
+- `seed.sql` — local-development seed data only (bootstrap admin accounts, baseline company, fiscal year, statutory tax rules, random cron secret).
 - `functions/` — Supabase Edge Functions, not database migrations.
 
-Do not place migrations under `src/`, scripts, or feature folders. Create new migrations with `supabase migration new <name>` and keep the generated file under `supabase/migrations/`.
+> Historical pre-consolidation migrations (`166` archived files + `28` incremental files + stale `schema_baseline.sql`) were consolidated into `20261210000001_unified_schema.sql` and remain permanently accessible in Git history.
 
-Before applying a migration, run the local database and verify it with `supabase migration list --local` (and `supabase db advisors` when available). Production secrets are configured in the Supabase dashboard or deployment environment, not in migration files.
+Do not place migrations under `src/`, scripts, or feature folders. For all future incremental schema changes, generate a timestamped migration with `npx supabase migration new <descriptive_name>` and verify with `npm run verify:db` and `npm run audit:source-release`.
 
 ## Applying migrations locally
 
-- Apply all **pending** migrations to the local Docker DB: `supabase migration up`
-- Reset the whole local DB from migrations + seed: `supabase db reset`
-- Inspect what has / has not been applied: `supabase migration list --local`
+- Apply all **pending** migrations to the local Docker DB: `npx supabase migration up`
+- Reset the whole local DB cleanly from the unified baseline + seed: `npx supabase db reset`
+- Inspect applied vs. local migrations: `npx supabase migration list --local`
+- Run SQL static lint + security/performance advisors: `npm run verify:db`
 - Manual SQL editor (if you prefer pasting SQL): local Studio at `http://127.0.0.1:54323` → **SQL** → **New query**
+
+## Cutover for Pre-Existing Remote / Production Databases
+
+- **Fresh databases / CI / new environments**: Run `npx supabase db push` (or `npx supabase db reset` locally) to apply `20261210000001_unified_schema.sql` cleanly in a single pass.
+- **Pre-existing remote databases that already applied the previous 28 migrations (`20261124000001`..`20261210064500`)**: Do **not** re-execute `CREATE TABLE` over live data. Sync the migration history table once without mutating schema or data:
+  ```bash
+  npx supabase migration repair --status applied 20261210000001 --remote
+  ```
+  (and mark the superseded pre-consolidation versions as `reverted` in `supabase_migrations.schema_migrations` so `supabase migration list` stays clean).
 
 If a runtime error says a column/table does not exist (e.g. `column clients_1.payee_classification does not exist`),
 it almost always means a migration here has **not been applied** — run `supabase migration up` first.
@@ -55,15 +64,15 @@ node scripts/ops/verify-supabase-deployment.mjs
 
 This script verifies:
 
-1. **16 Critical Tables**: `companies`, `clients`, `dividend_payables`, `interest_payables`, `mutual_fund_payables`, `payment_batches`, `payments`, `upload_history`, `upload_errors`, `audit_logs`, `agm_historical_shareholders`, `agm_yearly_snapshots`, etc.
+1. **17 Critical Tables**: `companies`, `clients`, `dividend_payables`, `interest_payables`, `mutual_fund_payables`, `payment_batches`, `payments`, `upload_history`, `upload_errors`, `audit_logs`, `agm_historical_shareholders`, `agm_yearly_snapshots`, `corporate_declarations`, etc.
 2. **Atomic RPCs**: Checks existence and authorization parameters for all financial stored procedures.
-3. **Migration Catalog**: Verifies that the latest migrations (including `20261220000000_harden_bulk_insert_clients_and_global_boid.sql`) have been registered in the Supabase schema migration history.
+3. **Migration Catalog**: Verifies that the latest migration (`20261210000001_unified_schema.sql` and any subsequent incremental migrations) is registered in `supabase_migrations.schema_migrations`.
 
 ---
 
 ## Initial Seed & Administrative Accounts
 
-On a fresh database reset (`supabase db reset`), initial configuration and superuser accounts are created by `20261124000001_initial_schema.sql` and `seed.sql`:
+On a fresh database reset (`npx supabase db reset`), initial schema + statutory Nepal TDS rules are created by `20261210000001_unified_schema.sql`, and local-development superuser accounts are seeded by `seed.sql`:
 
 - **Admin Email**: `admin@rbbmbl.com.np`
 - **Default Password**: `Admin123!`

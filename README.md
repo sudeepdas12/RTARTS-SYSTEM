@@ -220,7 +220,7 @@ Navigate to `http://localhost:8080` in your browser.
 
 ## Default Administrative Credentials & Security
 
-During local setup and initial system deployment, the administrative superuser is seeded via `supabase/migrations/20261147000000_seed_initial_admin_users.sql`:
+During local setup and initial system deployment, the administrative superuser is seeded via `supabase/seed.sql`:
 
 | Parameter             | Value                       | Security Notes                                                             |
 | :-------------------- | :-------------------------- | :------------------------------------------------------------------------- |
@@ -311,7 +311,7 @@ The RTARTS System is designed for high-throughput deployment on bank on-premise 
 ## Documentation & Runbooks
 
 - **[RUNBOOK.md](RUNBOOK.md)**: Master operations runbook covering standard operating procedures (SOP), step-by-step operational playbooks, calculation formulas, incident recovery guides, and disaster recovery commands.
-- **[supabase/migrations/](supabase/migrations/)**: Complete timestamped database migration history documenting all tables, RPCs, triggers, and RLS policies.
+- **[supabase/migrations/](supabase/migrations/)**: Clean unified baseline database schema (`20261210000001_unified_schema.sql`) and forward-only incremental migrations documenting all tables, RPCs, triggers, RLS policies, storage buckets, and scheduled jobs.
 
 ---
 
