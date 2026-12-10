@@ -15,6 +15,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { NepaliText } from "@/components/nepali-text";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -649,7 +650,10 @@ export function ReconciliationHistorySection({
                                   <div className="flex-1 min-w-[200px]">
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className="font-bold text-sm text-foreground">
-                                        {r.client?.full_name || "Shareholder"}
+                                        <NepaliText
+                                          text={r.client?.full_name}
+                                          fallback="Shareholder"
+                                        />
                                       </span>
                                       {r.client?.boid && (
                                         <span className="font-mono text-[11px] bg-muted px-2 py-0.5 rounded text-muted-foreground border">

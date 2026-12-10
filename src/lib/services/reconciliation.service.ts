@@ -771,8 +771,9 @@ export const ReconciliationService = {
       return "interest";
     };
 
-    // Helper to identify batch settlement debit records
+    // Helper to identify aggregate batch settlement debit records (NEVER misclassify individual payable/payment rows)
     const isBatchRecord = (r: ReconciliationResultRow): boolean => {
+      if (r.payable_id || r.payment_id) return false;
       return (
         r.source_b_type === "batch" ||
         Boolean(r.batch_id) ||
@@ -790,6 +791,15 @@ export const ReconciliationService = {
     const processedBatchIds = new Set<string>();
 
     for (const b of batchMatches) {
+      // Never auto-complete an entire payment batch from an Under_Paid / Over_Paid / Rejected mismatch
+      const matchResultNormalized = String(b.result || "").toLowerCase();
+      if (matchResultNormalized !== "matched") {
+        errors.push(
+          `Skipped aggregate batch completion for ${b.source_a_id || b.batch_id}: status is ${b.result} (only exact Matched batch debits may auto-complete a batch).`,
+        );
+        continue;
+      }
+
       let batchId = b.batch_id || (b.source_b_type === "batch" ? b.source_b_id : null);
       if (!batchId && b.notes) {
         const batchNameMatch = b.notes.match(/Batch:\s*([^/\]\n]+)/);
@@ -815,6 +825,13 @@ export const ReconciliationService = {
 
       if (fetchErr || !batchRow) {
         errors.push(`Payment batch ${batchId} not found in system.`);
+        continue;
+      }
+
+      if (batchRow.status === "Draft" || batchRow.status === "Pending") {
+        errors.push(
+          `Payment batch ${batchId} is still ${batchRow.status} (awaiting Maker-Checker approval) and cannot be auto-settled via reconciliation.`,
+        );
         continue;
       }
 

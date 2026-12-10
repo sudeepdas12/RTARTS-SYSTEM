@@ -7,7 +7,6 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter } from "@/components/ui/sheet";
@@ -76,7 +75,19 @@ import { ShareholderNoticeDialog } from "@/components/shareholder-notice-dialog"
 import { ShareholderNoticeService } from "@/lib/services/shareholder-notice.service";
 import { normalizeBoid } from "@/lib/validation-engine";
 import { smartClassify } from "@/lib/services/smart-classifier";
-import { convertPreetiText } from "@/lib/preeti-text";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
+import { NepaliText } from "@/components/nepali-text";
+
+function NepaliFieldPreview({ value }: { value: string }) {
+  if (!value) return null;
+  const formatted = formatNepaliDisplayText(value);
+  if (formatted === value) return null;
+  return (
+    <p className="text-[11px] text-muted-foreground">
+      Readable preview: <NepaliText text={value} className="font-medium text-foreground" />
+    </p>
+  );
+}
 
 const VALID_HOLDER_TYPES = new Set<Holder>([
   "Natural Person - Public",
@@ -462,8 +473,6 @@ function ClientsPage() {
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
   const [importTargetCompanyId, setImportTargetCompanyId] = useState<string>("");
   const [isImportingFile, setIsImportingFile] = useState(false);
-  const [convertPreetiOnImport, setConvertPreetiOnImport] = useState(false);
-  const [convertPreetiOnForm, setConvertPreetiOnForm] = useState(false);
 
   const handleCounterLookup = async (queryToSearch?: string) => {
     const raw = (queryToSearch !== undefined ? queryToSearch : counterQuery).trim();
@@ -488,7 +497,9 @@ function ClientsPage() {
         if (boidMatches && boidMatches.length === 1) {
           setShowCounterDropdown(false);
           setSelectedStatementBoid(boidMatches[0].boid || boidMatches[0].id);
-          toast.success(`Found shareholder: ${boidMatches[0].full_name} (${boidMatches[0].boid})`);
+          toast.success(
+            `Found shareholder: ${formatNepaliDisplayText(boidMatches[0].full_name)} (${boidMatches[0].boid})`,
+          );
           return;
         } else if (boidMatches && boidMatches.length > 1) {
           setCounterSearchResults(boidMatches);
@@ -510,7 +521,9 @@ function ClientsPage() {
       if (exactMatches && exactMatches.length === 1) {
         setShowCounterDropdown(false);
         setSelectedStatementBoid(exactMatches[0].boid || exactMatches[0].id);
-        toast.success(`Found shareholder: ${exactMatches[0].full_name} (${exactMatches[0].boid})`);
+        toast.success(
+          `Found shareholder: ${formatNepaliDisplayText(exactMatches[0].full_name)} (${exactMatches[0].boid})`,
+        );
         return;
       } else if (exactMatches && exactMatches.length > 1) {
         setCounterSearchResults(exactMatches);
@@ -532,7 +545,7 @@ function ClientsPage() {
         setShowCounterDropdown(false);
         setSelectedStatementBoid(partialMatches[0].boid || partialMatches[0].id);
         toast.success(
-          `Found shareholder: ${partialMatches[0].full_name} (${partialMatches[0].boid})`,
+          `Found shareholder: ${formatNepaliDisplayText(partialMatches[0].full_name)} (${partialMatches[0].boid})`,
         );
         return;
       } else if (partialMatches && partialMatches.length > 1) {
@@ -821,13 +834,11 @@ function ClientsPage() {
   function openNew() {
     setEditing(null);
     setForm(emptyForm);
-    setConvertPreetiOnForm(false);
     setSheetOpen(true);
   }
 
   function openEdit(c: Client) {
     setEditing(c);
-    setConvertPreetiOnForm(false);
     setForm({
       client_code: c.client_code,
       client_id: c.client_id ?? "",
@@ -890,8 +901,7 @@ function ClientsPage() {
       const panNo = form.pan_no.trim() || null;
       const citizenshipNo = form.citizenship_no.trim() || null;
       const kittaVal = form.kitta !== "" ? Number(form.kitta) : 0;
-      const textValue = (value: string) =>
-        convertPreetiOnForm ? convertPreetiText(value.trim()) : value.trim();
+      const textValue = (value: string) => value.trim();
       const optionalTextValue = (value: string) => textValue(value) || null;
       const cleanBoid = normalizeBoid(form.boid);
       if (cleanBoid && cleanBoid.length > 20) {
@@ -969,7 +979,6 @@ function ClientsPage() {
       );
       setSheetOpen(false);
       setEditing(null);
-      setConvertPreetiOnForm(false);
     },
     onError: (e: any) => {
       toast.error(e.message || "Failed to save client");
@@ -1067,18 +1076,18 @@ function ClientsPage() {
       exportToExcel(
         allData.map((d: any) => ({
           client_code: d.client_code,
-          full_name: d.full_name,
+          full_name: formatNepaliDisplayText(d.full_name),
           boid: d.boid,
           holding_kitta: d.kitta || 0,
           company_code: d.company_code || d.company?.company_code || "",
           company: d.company_name || d.company?.company_name || "",
           holder_type: d.holder_type,
           classification: d.payee_classification,
-          father_name: d.father_name,
-          grandfather_name: d.grandfather_name,
+          father_name: formatNepaliDisplayText(d.father_name),
+          grandfather_name: formatNepaliDisplayText(d.grandfather_name),
           date_of_birth: d.date_of_birth,
           gender: d.gender,
-          occupation: d.occupation,
+          occupation: formatNepaliDisplayText(d.occupation),
           pan_no:
             d.pan_no ||
             (d.pan_or_citizenship && String(d.pan_or_citizenship).length === 9
@@ -1092,12 +1101,12 @@ function ClientsPage() {
           nid_number: d.nid_number,
           phone: d.phone,
           email: d.email,
-          address: d.address,
-          province: d.province,
-          district: d.district,
-          municipality: d.municipality,
-          bank_name: d.bank_name,
-          bank_branch: d.bank_branch,
+          address: formatNepaliDisplayText(d.address),
+          province: formatNepaliDisplayText(d.province),
+          district: formatNepaliDisplayText(d.district),
+          municipality: formatNepaliDisplayText(d.municipality),
+          bank_name: formatNepaliDisplayText(d.bank_name),
+          bank_branch: formatNepaliDisplayText(d.bank_branch),
           bank_account_no: d.bank_account_no,
           account_type: d.account_type,
           residency: d.residency,
@@ -1145,13 +1154,9 @@ function ClientsPage() {
 
   const handleImport = async (file: File, explicitCompanyId?: string) => {
     setIsImportingFile(true);
-    let waitingForCompanySelection = false;
     try {
       const rows = await importFromExcel<Record<string, unknown>>(file);
-      const normalizeImportedText = (value: unknown) => {
-        const text = String(value ?? "").trim();
-        return convertPreetiOnImport ? convertPreetiText(text) : text;
-      };
+      const normalizeImportedText = (value: unknown) => String(value ?? "").trim();
       const hasAnyRowCompany = rows.some((r) =>
         Boolean(getClientField(r, "company_id", "company_code", "companycode", "company")),
       );
@@ -1170,7 +1175,6 @@ function ClientsPage() {
         );
         setPendingImportFile(file);
         setImportTargetCompanyId(filenameMatch?.id ?? companies[0]?.id ?? "");
-        waitingForCompanySelection = true;
         setIsImportingFile(false);
         return;
       }
@@ -1427,7 +1431,6 @@ function ClientsPage() {
       toast.error(msg);
     } finally {
       setIsImportingFile(false);
-      if (!waitingForCompanySelection) setConvertPreetiOnImport(false);
     }
   };
 
@@ -1466,22 +1469,6 @@ function ClientsPage() {
                 >
                   <Mail className="mr-2 h-4 w-4" /> Send KYC Notices
                 </Button>
-                <div
-                  className="flex items-center gap-1.5 px-1"
-                  title="Use only when client text in this spreadsheet uses the Preeti font encoding."
-                >
-                  <Checkbox
-                    id="preeti-client-import"
-                    checked={convertPreetiOnImport}
-                    onCheckedChange={(checked) => setConvertPreetiOnImport(checked === true)}
-                  />
-                  <Label
-                    htmlFor="preeti-client-import"
-                    className="cursor-pointer text-xs whitespace-nowrap"
-                  >
-                    Preeti text
-                  </Label>
-                </div>
                 <Button
                   variant="outline"
                   size="sm"
@@ -1680,7 +1667,7 @@ function ClientsPage() {
                         className="cursor-pointer rounded px-2.5 py-2 hover:bg-accent hover:text-accent-foreground transition-colors border-b last:border-b-0"
                       >
                         <div className="flex items-center justify-between font-semibold">
-                          <span>{res.full_name}</span>
+                          <NepaliText text={res.full_name} />
                           <span className="font-mono text-[11px] text-primary">
                             {res.boid || "No BOID"}
                           </span>
@@ -1867,7 +1854,10 @@ function ClientsPage() {
                   >
                     <TableCell>
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-medium text-sm text-foreground">{c.full_name}</span>
+                        <NepaliText
+                          text={c.full_name}
+                          className="font-medium text-sm text-foreground"
+                        />
                         {c.needs_review && (
                           <Badge
                             variant="outline"
@@ -1883,7 +1873,11 @@ function ClientsPage() {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground mt-0.5">
-                        {c.father_name && <span>s/o {c.father_name}</span>}
+                        {c.father_name && (
+                          <span>
+                            s/o <NepaliText text={c.father_name} />
+                          </span>
+                        )}
                         {c.phone && <span>• {c.phone}</span>}
                         {c.email && (
                           <span className="text-primary font-mono text-[10px]">({c.email})</span>
@@ -1953,7 +1947,9 @@ function ClientsPage() {
                       {c.pan_or_citizenship ?? "—"}
                     </TableCell>
                     <TableCell>
-                      <div className="text-xs font-medium">{c.bank_name ?? "—"}</div>
+                      <div className="text-xs font-medium">
+                        <NepaliText text={c.bank_name} />
+                      </div>
                       {c.bank_account_no ? (
                         <div className="font-mono text-[10px] text-muted-foreground">
                           {c.bank_account_no}
@@ -2095,7 +2091,6 @@ function ClientsPage() {
           setSheetOpen(o);
           if (!o) {
             setEditing(null);
-            setConvertPreetiOnForm(false);
           }
         }}
       >
@@ -2106,29 +2101,13 @@ function ClientsPage() {
           <SheetHeader className="sticky top-0 z-10 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b px-6 py-4 pr-14">
             <SheetTitle className="text-lg font-semibold flex items-center gap-2">
               <User className="h-5 w-5 text-primary" />
-              {editing ? `Edit — ${editing.full_name}` : "New Client Registration"}
+              {editing
+                ? `Edit — ${formatNepaliDisplayText(editing.full_name)}`
+                : "New Client Registration"}
             </SheetTitle>
           </SheetHeader>
 
           <div className="flex-1 overflow-y-auto px-6 pb-6 space-y-4">
-            <div className="mt-4 flex items-start gap-2 rounded-md border p-3">
-              <Checkbox
-                id="preeti-client-form"
-                checked={convertPreetiOnForm}
-                onCheckedChange={(checked) => setConvertPreetiOnForm(checked === true)}
-                className="mt-0.5"
-              />
-              <div className="space-y-0.5">
-                <Label htmlFor="preeti-client-form" className="cursor-pointer text-sm">
-                  Convert Preeti text when saving
-                </Label>
-                <p className="text-xs text-muted-foreground">
-                  Enable only for Preeti-encoded text. Names, occupation, address, location, and
-                  bank text are converted; codes, IDs, numbers, and contact identifiers are left
-                  unchanged.
-                </p>
-              </div>
-            </div>
             {editing?.needs_review && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5 mt-4">
                 <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
@@ -2310,6 +2289,7 @@ function ClientsPage() {
                   onChange={(e) => setF("full_name", e.target.value)}
                   placeholder="As per citizenship / PAN"
                 />
+                <NepaliFieldPreview value={form.full_name} />
               </div>
               <div className="space-y-1.5">
                 <Label>PAN Number (Permanent Account No)</Label>
@@ -2374,6 +2354,7 @@ function ClientsPage() {
                   value={form.father_name}
                   onChange={(e) => setF("father_name", e.target.value)}
                 />
+                <NepaliFieldPreview value={form.father_name} />
               </div>
               <div className="space-y-1.5">
                 <Label>Grandfather's Name</Label>
@@ -2381,6 +2362,7 @@ function ClientsPage() {
                   value={form.grandfather_name}
                   onChange={(e) => setF("grandfather_name", e.target.value)}
                 />
+                <NepaliFieldPreview value={form.grandfather_name} />
               </div>
               <div className="space-y-1.5">
                 <Label>Residency</Label>
@@ -2481,6 +2463,7 @@ function ClientsPage() {
                   onChange={(e) => setF("address", e.target.value)}
                   placeholder="Street, Ward No., Area"
                 />
+                <NepaliFieldPreview value={form.address} />
               </div>
               <div className="space-y-1.5">
                 <Label>Province</Label>
@@ -2691,7 +2674,6 @@ function ClientsPage() {
         onOpenChange={(o) => {
           if (!o && !isImportingFile) {
             setPendingImportFile(null);
-            setConvertPreetiOnImport(false);
           }
         }}
       >
@@ -2730,7 +2712,6 @@ function ClientsPage() {
               disabled={isImportingFile}
               onClick={() => {
                 setPendingImportFile(null);
-                setConvertPreetiOnImport(false);
               }}
             >
               Cancel

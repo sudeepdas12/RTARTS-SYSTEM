@@ -10,6 +10,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ParsedExcelData } from "@/lib/excel-parser";
+import { formatNepaliDisplayText, isNepaliTextColumn } from "@/lib/nepali-display";
+import { NepaliText } from "@/components/nepali-text";
 import {
   loadTaxRules,
   TaxRule,
@@ -165,7 +167,7 @@ export function ImportPreview({ data, selectedSheetIndex }: ImportPreviewProps) 
           Data Preview{" "}
           <span className="text-sm font-normal text-muted-foreground ml-2">(First 10 rows)</span>
         </CardTitle>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">
             Detected: {fileTypeLabels[data.fileType] ?? data.fileType}
           </Badge>
@@ -250,6 +252,16 @@ export function ImportPreview({ data, selectedSheetIndex }: ImportPreviewProps) 
                       displayValue = formatNumber(value);
                     }
 
+                    const isTextColumn =
+                      !isFormulaObject &&
+                      !isIdentifier &&
+                      !isFinancial &&
+                      !isQuantity &&
+                      isNepaliTextColumn(header, mappedField);
+                    const formattedTitle = isTextColumn
+                      ? formatNepaliDisplayText(displayValue)
+                      : undefined;
+
                     return (
                       <TableCell
                         key={colIdx}
@@ -261,10 +273,16 @@ export function ImportPreview({ data, selectedSheetIndex }: ImportPreviewProps) 
                         title={
                           isTaxCol && rowTaxRate != null
                             ? `Calculated from current tax rules: ${(rowTaxRate * 100).toFixed(0)}% (${rowClassification})`
-                            : undefined
+                            : formattedTitle && formattedTitle !== displayValue
+                              ? `${formattedTitle} (Source: ${displayValue})`
+                              : undefined
                         }
                       >
-                        {displayValue}
+                        {isTextColumn ? (
+                          <NepaliText text={displayValue} fallback="" />
+                        ) : (
+                          displayValue
+                        )}
                       </TableCell>
                     );
                   })}

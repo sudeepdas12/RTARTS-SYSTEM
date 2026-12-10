@@ -33,6 +33,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
+import { NepaliText } from "@/components/nepali-text";
 import {
   Pencil,
   Plus,
@@ -937,12 +939,12 @@ function MutualFundPage() {
             company_code: c?.company_code ?? "",
             company_name: c?.company_name ?? "",
             client_code: cl?.client_code ?? "",
-            client_name: cl?.full_name ?? "",
+            client_name: formatNepaliDisplayText(cl?.full_name),
             boid: cl?.boid ?? "",
             holder_type: cl?.holder_type ?? "",
             classification: p.payee_classification || cl?.payee_classification || "",
             pan_or_citizenship: cl?.pan_or_citizenship ?? "",
-            bank_name: p.bank_name || cl?.bank_name || "",
+            bank_name: formatNepaliDisplayText(p.bank_name || cl?.bank_name),
             bank_account_no: p.bank_account_no || cl?.bank_account_no || "",
             shares_held: Number(p.shares_held ?? 0),
             dividend_rate: p.dividend_rate,
@@ -2271,11 +2273,8 @@ function MutualFundPage() {
 
                         {/* 2. Unitholder & BOID */}
                         <TableCell className="py-2 px-2">
-                          <div
-                            className="font-medium text-xs text-foreground truncate max-w-[185px]"
-                            title={cl?.full_name ?? undefined}
-                          >
-                            {cl?.full_name ?? "—"}
+                          <div className="font-medium text-xs text-foreground truncate max-w-[185px]">
+                            <NepaliText text={cl?.full_name} />
                           </div>
                           <div className="mt-0.5">
                             {cl?.boid ? (
@@ -2294,11 +2293,8 @@ function MutualFundPage() {
                             )}
                           </div>
                           {cl?.father_name && (
-                            <div
-                              className="text-[10px] text-muted-foreground truncate leading-tight mt-0.5 block max-w-[185px]"
-                              title={`s/o ${cl.father_name}`}
-                            >
-                              s/o {cl.father_name}
+                            <div className="text-[10px] text-muted-foreground truncate leading-tight mt-0.5 block max-w-[185px]">
+                              s/o <NepaliText text={cl.father_name} />
                             </div>
                           )}
                         </TableCell>

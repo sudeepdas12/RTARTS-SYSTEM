@@ -17,6 +17,8 @@
 
 import { supabase } from "@/integrations/supabase/client";
 import * as XLSX from "xlsx";
+
+const _agmCompanyResolutionInflight = new Map<string, Promise<string | null>>();
 import {
   UUID_REGEX,
   isUuid,
@@ -631,70 +633,90 @@ export const AgmStudioService = {
     };
     const code = slugMap[target.toLowerCase()] || target.toUpperCase();
 
-    try {
-      // 1. Check existing company by code
-      const { data: byCode } = await (supabase as any)
-        .from("companies")
-        .select("id")
-        .eq("company_code", code)
-        .maybeSingle();
-
-      if (byCode?.id && isUuid(byCode.id)) {
-        return byCode.id;
-      }
-
-      // 2. Check by company name if provided
-      if (companyName) {
-        const { data: byName } = await (supabase as any)
-          .from("companies")
-          .select("id")
-          .ilike("company_name", `%${companyName.trim()}%`)
-          .maybeSingle();
-
-        if (byName?.id && isUuid(byName.id)) {
-          return byName.id;
-        }
-      }
-
-      // 3. Fallback: insert or find default
-      const name =
-        companyName || (code === "NLG" ? "NLG Insurance Company Ltd" : `Company ${code}`);
-      const insertBuilder = (supabase as any)
-        .from("companies")
-        .insert({
-          company_code: code,
-          company_name: name,
-          isin: code === "NLG" ? "NPE208A00006" : undefined,
-          sector_type: "Public",
-          status: "Active",
-        })
-        .select("id");
-
-      let newComp: any = null;
-      let compErr: any = null;
-
-      if (insertBuilder && typeof insertBuilder.maybeSingle === "function") {
-        const res = await insertBuilder.maybeSingle();
-        newComp = res?.data;
-        compErr = res?.error;
-      } else if (insertBuilder && typeof insertBuilder.single === "function") {
-        const res = await insertBuilder.single();
-        newComp = res?.data;
-        compErr = res?.error;
-      } else if (insertBuilder && typeof insertBuilder.then === "function") {
-        const res = await insertBuilder;
-        newComp = Array.isArray(res?.data) ? res.data[0] : res?.data;
-        compErr = res?.error;
-      }
-
-      if (!compErr && newComp?.id && isUuid(newComp.id)) {
-        return newComp.id;
-      }
-    } catch (e) {
-      console.warn("Could not resolve company UUID from database:", e);
+    const cacheKey = `${code}|${(companyName || "").trim().toLowerCase()}`;
+    const inflight = _agmCompanyResolutionInflight.get(cacheKey);
+    if (inflight) {
+      return inflight;
     }
 
-    return null;
+    const promise = (async (): Promise<string | null> => {
+      try {
+        // 1. Check existing company by code
+        const { data: byCode } = await (supabase as any)
+          .from("companies")
+          .select("id")
+          .eq("company_code", code)
+          .maybeSingle();
+
+        if (byCode?.id && isUuid(byCode.id)) {
+          return byCode.id;
+        }
+
+        // 2. Check by company name if provided
+        if (companyName) {
+          const { data: byName } = await (supabase as any)
+            .from("companies")
+            .select("id")
+            .ilike("company_name", `%${companyName.trim()}%`)
+            .maybeSingle();
+
+          if (byName?.id && isUuid(byName.id)) {
+            return byName.id;
+          }
+        }
+
+        // 3. Fallback: upsert with ignoreDuplicates to avoid HTTP 409 Conflict races
+        const name =
+          companyName || (code === "NLG" ? "NLG Insurance Company Ltd" : `Company ${code}`);
+        const insertBuilder = (supabase as any)
+          .from("companies")
+          .upsert(
+            {
+              company_code: code,
+              company_name: name,
+              isin: code === "NLG" ? "NPE208A00006" : undefined,
+              sector_type: "Public",
+              status: "Active",
+            },
+            { onConflict: "company_code", ignoreDuplicates: true },
+          )
+          .select("id");
+
+        let newComp: any = null;
+        if (insertBuilder && typeof insertBuilder.maybeSingle === "function") {
+          const res = await insertBuilder.maybeSingle();
+          newComp = res?.data;
+        } else if (insertBuilder && typeof insertBuilder.single === "function") {
+          const res = await insertBuilder.single();
+          newComp = res?.data;
+        } else if (insertBuilder && typeof insertBuilder.then === "function") {
+          const res = await insertBuilder;
+          newComp = Array.isArray(res?.data) ? res.data[0] : res?.data;
+        }
+
+        if (newComp?.id && isUuid(newComp.id)) {
+          return newComp.id;
+        }
+
+        const { data: retryByCode } = await (supabase as any)
+          .from("companies")
+          .select("id")
+          .eq("company_code", code)
+          .maybeSingle();
+        if (retryByCode?.id && isUuid(retryByCode.id)) {
+          return retryByCode.id;
+        }
+      } catch (e) {
+        console.warn("Could not resolve company UUID from database:", e);
+      } finally {
+        _agmCompanyResolutionInflight.delete(cacheKey);
+      }
+
+      return null;
+    })();
+
+    _agmCompanyResolutionInflight.set(cacheKey, promise);
+    return promise;
   },
 
   getHistoricalTimeline(companyId?: string): HistoricalFiscalYearConfig[] {

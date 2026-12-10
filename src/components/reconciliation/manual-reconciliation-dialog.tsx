@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { NepaliText } from "@/components/nepali-text";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -544,7 +545,7 @@ export function ManualReconciliationDialog({
                           />
                           <div className="min-w-0">
                             <div className="font-medium truncate">
-                              {hit.full_name}{" "}
+                              <NepaliText text={hit.full_name} />{" "}
                               <span className="font-mono text-[10px] text-muted-foreground">
                                 ({hit.boid})
                               </span>

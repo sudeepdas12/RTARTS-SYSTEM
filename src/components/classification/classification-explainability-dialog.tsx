@@ -8,6 +8,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { NepaliText } from "@/components/nepali-text";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -343,9 +345,13 @@ export function ClassificationExplainabilityDialog({
       );
     }
     if (client.father_name || client.grandfather_name) {
+      const fName = client.father_name ? formatNepaliDisplayText(client.father_name) : "—";
+      const gfName = client.grandfather_name
+        ? formatNepaliDisplayText(client.grandfather_name)
+        : "—";
       reasonsList.push(
         revealSensitive
-          ? `Family Lineage Confirmed: Father (${client.father_name || "—"}), Grandfather (${client.grandfather_name || "—"})`
+          ? `Family Lineage Confirmed: Father (${fName}), Grandfather (${gfName})`
           : "Family Lineage Verified (Multi-generational registry records confirmed)",
       );
     }
@@ -475,7 +481,9 @@ export function ClassificationExplainabilityDialog({
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div>
                 <span className="text-muted-foreground block text-[11px]">Shareholder Name:</span>
-                <span className="font-semibold text-sm">{client.full_name || "—"}</span>
+                <span className="font-semibold text-sm">
+                  <NepaliText text={client.full_name} />
+                </span>
               </div>
               <div>
                 <span className="text-muted-foreground block text-[11px]">BOID:</span>

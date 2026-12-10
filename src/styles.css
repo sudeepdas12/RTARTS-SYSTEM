@@ -4,6 +4,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@font-face {
+  font-family: "Noto Sans Devanagari";
+  src: url("/fonts/NotoSansDevanagari.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /*
  * RTA/RTS Design System — professional finance / registrar theme.
  * Deep navy chrome, emerald action color, warm neutral surfaces.
@@ -159,7 +167,8 @@
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    font-family: "Figtree", system-ui, sans-serif;
+    font-family:
+      "Figtree", "Noto Sans Devanagari", "Nirmala UI", "Mangal", "Kalimati", system-ui, sans-serif;
   }
   h1,
   h2,
@@ -167,8 +176,14 @@
   h4,
   h5,
   h6 {
-    font-family: "Figtree", system-ui, sans-serif;
+    font-family:
+      "Figtree", "Noto Sans Devanagari", "Nirmala UI", "Mangal", "Kalimati", system-ui, sans-serif;
     letter-spacing: -0.02em;
+  }
+  .font-nepali {
+    font-family:
+      "Noto Sans Devanagari", "Nirmala UI", "Mangal", "Kalimati", "Kohinoor Devanagari", system-ui,
+      sans-serif;
   }
   /* Smooth focus rings */
   *:focus-visible {

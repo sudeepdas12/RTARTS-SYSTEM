@@ -1742,7 +1742,7 @@ export const ReconciliationEngine = {
         }
       }
 
-      // 1f. Match against Payment Batches (for aggregate statement entries) by Exact Amount or Batch Reference
+      // 1f. Match against Payment Batches (for aggregate statement entries) by Exact Amount or Verified Batch Reference
       if (
         !bestPayment &&
         !matchedPayable &&
@@ -1755,40 +1755,53 @@ export const ReconciliationEngine = {
         const batchMatch = batches.find((b: any) => {
           if (usedBatchIds.has(b.id)) return false;
           if (!isCompanyAllowed(b.company_id)) return false;
+          // Maker-Checker guard: never auto-match Draft, Pending (unapproved), Rejected, or Cancelled batches
+          const bStatus = String(b.status || "").toLowerCase();
+          if (["draft", "pending", "rejected", "cancelled"].includes(bStatus)) return false;
+
           const bAmount = Number(b.total_amount || 0);
           const bNet = Number(b.total_net || 0);
+          const bTarget = bNet > 0 ? bNet : bAmount;
           if (
             (bAmount > 0 && Math.abs(bAmount - amount) <= RECONCILIATION_TOLERANCE_NPR) ||
             (bNet > 0 && Math.abs(bNet - amount) <= RECONCILIATION_TOLERANCE_NPR)
           )
             return true;
+
+          // Never let a small individual payout hijack an aggregate batch match via loose reference text
+          const isAmountPlausibleForBatch =
+            bTarget > 0 && Math.abs(bTarget - amount) <= Math.max(50, bTarget * 0.15);
+          if (!isAmountPlausibleForBatch) return false;
+
+          const cleanBatchId = String(txn.batchId || "")
+            .trim()
+            .toUpperCase();
           if (
-            txn.batchId &&
+            cleanBatchId.length >= 4 &&
             (String(b.cds_batch_ref || "")
               .toUpperCase()
-              .includes(txn.batchId.toUpperCase()) ||
+              .includes(cleanBatchId) ||
               String(b.batch_name || "")
                 .toUpperCase()
-                .includes(txn.batchId.toUpperCase()))
+                .includes(cleanBatchId))
           )
             return true;
+
+          const refToken = String(txn.instructionId || txn.batchId || "")
+            .trim()
+            .toUpperCase();
+          const cdsRef = String(b.cds_batch_ref || "")
+            .trim()
+            .toUpperCase();
           if (
-            (txn.instructionId || txn.batchId) &&
-            b.cds_batch_ref &&
-            (String(b.cds_batch_ref)
-              .toUpperCase()
-              .includes(
-                String(txn.instructionId || txn.batchId)
-                  .toUpperCase()
-                  .slice(0, 11),
-              ) ||
-              String(txn.instructionId || txn.batchId)
-                .toUpperCase()
-                .includes(String(b.cds_batch_ref).toUpperCase().slice(0, 11)))
+            refToken.length >= 6 &&
+            cdsRef.length >= 6 &&
+            (cdsRef.includes(refToken.slice(0, 11)) || refToken.includes(cdsRef.slice(0, 11)))
           )
             return true;
           if (
             b.batch_name &&
+            String(b.batch_name).trim().length >= 6 &&
             txn.description &&
             txn.description.toUpperCase().includes(b.batch_name.toUpperCase())
           )
@@ -2234,12 +2247,13 @@ export const ReconciliationEngine = {
         bankName: txn.bankName || client?.bank_name || "",
         bankAccountNo: txn.accountNo || client?.bank_account_no || "",
         lotName: txn.batchId ? `Batch ${txn.batchId}` : txn.fileName || categoryName,
-        clientId: client?.id || bestPayment?.client_id || matchedPayable?.client_id || null,
+        clientId: matchedPayable?.client_id || bestPayment?.client_id || client?.id || null,
         companyId:
-          client?.company_id ||
-          bestPayment?.company_id ||
           matchedPayable?.company_id ||
+          bestPayment?.company_id ||
           matchedBatch?.company_id ||
+          (options?.companyId && options.companyId !== "all" ? options.companyId : null) ||
+          client?.company_id ||
           null,
         paymentId: bestPayment?.id ?? null,
         paymentStatus: bestPayment?.status ?? bestPayment?.payment_status ?? null,

@@ -15,6 +15,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { NepaliText } from "@/components/nepali-text";
 import {
   AlertCircle,
   Building2,
@@ -343,7 +344,7 @@ export function AccountRemediationDialog({
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-foreground truncate max-w-[190px]">
-                            {item.full_name}
+                            <NepaliText text={item.full_name} />
                           </span>
                           <span className="font-mono font-medium text-emerald-600 dark:text-emerald-400">
                             NPR{" "}
@@ -362,7 +363,7 @@ export function AccountRemediationDialog({
                           )}
                         </div>
                         <div className="text-[11px] text-muted-foreground truncate">
-                          {item.current_bank_name || "No Bank Listed"}
+                          <NepaliText text={item.current_bank_name} fallback="No Bank Listed" />
                         </div>
                         {item.rejection_reason && (
                           <div className="text-[10px] text-rose-600 dark:text-rose-400 truncate flex items-center gap-1 font-medium">
@@ -387,7 +388,9 @@ export function AccountRemediationDialog({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <User className="h-4 w-4 text-primary" />
-                      <span className="font-bold text-sm">{selectedItem.full_name}</span>
+                      <span className="font-bold text-sm">
+                        <NepaliText text={selectedItem.full_name} />
+                      </span>
                     </div>
                     <Badge variant="secondary" className="font-mono text-xs">
                       {selectedItem.payable_type.toUpperCase()}

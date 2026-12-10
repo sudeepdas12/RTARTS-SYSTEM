@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
 import type {
   ComprehensiveReconciliationReport,
   ReconciliationExceptionItem,
@@ -167,14 +168,14 @@ export function exportReconciliationLotWorkbook(lot: ReconciliationGroupedLot) {
     matchRows.push([
       idx + 1,
       r.client?.boid || "",
-      r.client?.full_name || "Shareholder",
+      formatNepaliDisplayText(r.client?.full_name) || "Shareholder",
       r.company?.company_name || lot.companyName || "",
       r.payable_type || lot.payableType,
       r.result,
       Number(Number(r.expected_amount || 0).toFixed(2)),
       Number(Number(r.actual_amount || 0).toFixed(2)),
       Number(Number(r.difference || 0).toFixed(2)),
-      r.client?.bank_name || (r as any).bank_name || "",
+      formatNepaliDisplayText(r.client?.bank_name || (r as any).bank_name),
       r.client?.bank_account_no || (r as any).bank_account_no || "",
       r.notes || "",
     ]);
@@ -630,7 +631,7 @@ export function exportVarianceApprovalsWorkbook(varianceRows: any[]) {
       row.reconciliation_date || "",
       row.source_reference || row.id || "",
       row.payable_type || "",
-      row.client?.full_name || "",
+      formatNepaliDisplayText(row.client?.full_name),
       row.client?.boid || "",
       Number(Number(row.expected_amount ?? 0).toFixed(2)),
       Number(Number(row.actual_amount ?? 0).toFixed(2)),

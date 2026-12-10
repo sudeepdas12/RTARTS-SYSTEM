@@ -136,17 +136,17 @@ export function CreatePaymentBatchDialog({
                   if (val !== "all") {
                     const comp = companies.find((c: any) => c.id === val);
                     if (comp) {
-                      if (comp.fiscal_year) {
+                      if (fiscalYear === "all" && comp.fiscal_year) {
                         setFiscalYear(comp.fiscal_year);
-                      } else {
-                        setFiscalYear("all");
                       }
-                      if (comp.company_type === "Debenture") {
-                        setSelectedPayableType("interest");
-                      } else if (comp.company_type === "Mutual Fund") {
-                        setSelectedPayableType("mutual_fund");
-                      } else {
-                        setSelectedPayableType("dividend");
+                      if (selectedPayableType === "all") {
+                        if (comp.company_type === "Debenture") {
+                          setSelectedPayableType("interest");
+                        } else if (comp.company_type === "Mutual Fund") {
+                          setSelectedPayableType("mutual_fund");
+                        } else {
+                          setSelectedPayableType("dividend");
+                        }
                       }
                       if (!hasCustomName) {
                         const code = comp.company_code || comp.company_name?.slice(0, 8);

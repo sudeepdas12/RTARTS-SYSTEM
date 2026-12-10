@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { NepaliText } from "@/components/nepali-text";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -435,7 +436,11 @@ export function DurableExceptionsWorkbench({
                       <TableCell className="font-mono text-xs">{row.reconciliation_date}</TableCell>
                       <TableCell className="text-xs">
                         <div className="font-medium">
-                          {row.client?.full_name || row.source_reference || row.id.slice(0, 8)}
+                          <NepaliText
+                            text={
+                              row.client?.full_name || row.source_reference || row.id.slice(0, 8)
+                            }
+                          />
                         </div>
                         <div className="text-[11px] font-mono text-muted-foreground">
                           {row.client?.boid ? `BOID ${row.client.boid} • ` : ""}

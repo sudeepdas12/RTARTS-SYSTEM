@@ -33,6 +33,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
+import { NepaliText } from "@/components/nepali-text";
 import {
   Pencil,
   Plus,
@@ -349,11 +351,27 @@ function InterestPage() {
     };
   }, [qc]);
 
-  // Contextual companies for Debenture / Interest section (strictly shows Debentures & Bonds only)
+  // Track which companies actually hold interest_payables rows so commercial banks/insurers issuing debentures appear in filters
+  const { data: interestCompanyIds = [] } = useQuery({
+    queryKey: ["interest_payables_company_ids"],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any)
+        .from("interest_payables")
+        .select("company_id")
+        .not("company_id", "is", null);
+      if (error || !data) return [] as string[];
+      return Array.from(new Set(data.map((r: any) => String(r.company_id)).filter(Boolean)));
+    },
+    staleTime: 60_000,
+  });
+
+  // Contextual companies for Debenture / Interest section (Debentures, Bonds, and any issuer with interest payables)
   const relevantCompanies = useMemo(() => {
+    const withPayables = new Set(interestCompanyIds);
     return companies.filter((c) => {
       if (companyFilter !== "all" && c.id === companyFilter) return true;
       if (form.company_id && c.id === form.company_id) return true;
+      if (withPayables.has(c.id)) return true;
 
       const type = (c.company_type || "").toLowerCase();
       const sector = (c.sector_type || "").toLowerCase();
@@ -373,7 +391,7 @@ function InterestPage() {
         return true;
       return false;
     });
-  }, [companies, companyFilter, form.company_id]);
+  }, [companies, companyFilter, form.company_id, interestCompanyIds]);
   const { data: clients = [] } = useQuery({
     queryKey: ["clients_selector"],
     queryFn: async () => {
@@ -1281,13 +1299,13 @@ function InterestPage() {
           company_code: c?.company_code ?? "",
           company_name: c?.company_name ?? "",
           client_code: cl?.client_code ?? "",
-          client_name: cl?.full_name ?? "",
+          client_name: formatNepaliDisplayText(cl?.full_name),
           boid: cl?.boid ?? "",
           holding_kitta: p.kitta || p.shares_held || cl?.kitta || 0,
           holder_type: cl?.holder_type ?? "",
           classification: p.payee_classification || cl?.payee_classification || "",
           pan_or_citizenship: cl?.pan_or_citizenship ?? "",
-          bank_name: p.bank_name || cl?.bank_name || "",
+          bank_name: formatNepaliDisplayText(p.bank_name || cl?.bank_name),
           bank_account_no: p.bank_account_no || cl?.bank_account_no || "",
           instrument_ref: p.instrument_ref,
           gross_interest: p.gross_interest,
@@ -2070,7 +2088,7 @@ function InterestPage() {
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
           <CardContent className="p-4 flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider truncate">
+              <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Net Interest Payable
               </div>
               <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 text-foreground tabular-nums break-words">
@@ -2666,11 +2684,8 @@ function InterestPage() {
 
                         {/* 2. Shareholder & BOID */}
                         <TableCell className="py-2 px-2">
-                          <div
-                            className="font-medium text-xs text-foreground truncate max-w-[190px]"
-                            title={cl?.full_name ?? undefined}
-                          >
-                            {cl?.full_name ?? "—"}
+                          <div className="font-medium text-xs text-foreground truncate max-w-[190px]">
+                            <NepaliText text={cl?.full_name} />
                           </div>
                           <div className="mt-0.5">
                             {cl?.boid ? (
@@ -2689,11 +2704,8 @@ function InterestPage() {
                             )}
                           </div>
                           {cl?.father_name && (
-                            <div
-                              className="text-[10px] text-muted-foreground truncate leading-tight mt-0.5 block max-w-[190px]"
-                              title={`s/o ${cl.father_name}`}
-                            >
-                              s/o {cl.father_name}
+                            <div className="text-[10px] text-muted-foreground truncate leading-tight mt-0.5 block max-w-[190px]">
+                              s/o <NepaliText text={cl.father_name} />
                             </div>
                           )}
                         </TableCell>

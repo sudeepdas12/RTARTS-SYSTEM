@@ -34,6 +34,8 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { fmtNprWords } from "@/lib/nepal-currency";
 import { adDateToBsString } from "@/lib/nepali-calendar";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
+import { NepaliText } from "@/components/nepali-text";
 
 function escapeHtml(str: any): string {
   if (str == null) return "";
@@ -672,18 +674,22 @@ export function ShareholderStatementDialog({
 
   const handleExport = () => {
     if (!statementRecords.length) return;
+    const displayName = formatNepaliDisplayText(clientInfo?.full_name || "Shareholder");
+    const displayFatherName = clientInfo?.father_name
+      ? formatNepaliDisplayText(clientInfo.father_name)
+      : undefined;
     ExcelExporter.exportModernStatement({
-      fileName: `Statement_${resolvedBoid || clientInfo?.full_name || "Shareholder"}_${format(new Date(), "yyyyMMdd")}`,
+      fileName: `Statement_${resolvedBoid || displayName || "Shareholder"}_${format(new Date(), "yyyyMMdd")}`,
       title: "Shareholder Payout & Distribution Statement",
       subtitle: `Official Historical Entitlement Ledger${selectedCompany !== "all" ? ` — ${selectedCompany}` : " — Consolidated Portfolio"}`,
       shareholder: {
-        name: clientInfo?.full_name || "Shareholder",
-        fatherName: clientInfo?.father_name || undefined,
+        name: displayName || "Shareholder",
+        fatherName: displayFatherName,
         boid: resolvedBoid || "—",
         pan: resolvedPan || "—",
         citizenship: resolvedCitizenship || "—",
         holderType: clientInfo?.holder_type || "Natural Person - Public",
-        bankName: clientInfo?.bank_name || "—",
+        bankName: clientInfo?.bank_name ? formatNepaliDisplayText(clientInfo.bank_name) : "—",
         bankAccountNo: clientInfo?.bank_account_no || "—",
         phone: clientInfo?.phone || undefined,
       },
@@ -707,6 +713,11 @@ export function ShareholderStatementDialog({
     const fmtNpr = (v: number) =>
       `NPR ${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const dateStr = format(new Date(), "dd MMM yyyy, HH:mm");
+    const fontOrigin = typeof window !== "undefined" ? window.location.origin : "";
+    const printableName = formatNepaliDisplayText(clientInfo?.full_name || "—");
+    const printableFatherName = clientInfo?.father_name
+      ? formatNepaliDisplayText(clientInfo.father_name)
+      : "";
 
     const rowsHtml = filteredRecords
       .map(
@@ -758,6 +769,12 @@ export function ShareholderStatementDialog({
         <meta charset="utf-8">
         <title>Statement_${resolvedBoid || "Shareholder"}</title>
         <style>
+          @font-face {
+            font-family: "Noto Sans Devanagari";
+            src: url("${fontOrigin}/fonts/NotoSansDevanagari.ttf") format("truetype");
+            font-weight: 100 900;
+            font-style: normal;
+          }
           @page {
             size: A4 portrait;
             margin: 12mm 14mm 14mm 14mm;
@@ -768,7 +785,7 @@ export function ShareholderStatementDialog({
             print-color-adjust: exact !important;
           }
           body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Devanagari", "Nirmala UI", "Mangal", "Kalimati", Roboto, Arial, sans-serif;
             color: #0f172a;
             background: #ffffff;
             margin: 0;
@@ -964,8 +981,8 @@ export function ShareholderStatementDialog({
         <div class="shareholder-card">
           <div class="info-col">
             <label>Shareholder Name</label>
-            <span>${escapeHtml(clientInfo?.full_name || "—")}</span>
-            ${clientInfo?.father_name ? `<div style="font-size: 8.5px; color: #64748b;">s/o ${escapeHtml(clientInfo.father_name)}</div>` : ""}
+            <span>${escapeHtml(printableName)}</span>
+            ${printableFatherName ? `<div style="font-size: 8.5px; color: #64748b;">s/o ${escapeHtml(printableFatherName)}</div>` : ""}
           </div>
           <div class="info-col">
             <label>BOID (16-Digit Demat)</label>
@@ -1124,15 +1141,12 @@ export function ShareholderStatementDialog({
         <div className="bg-muted/30 p-3.5 rounded-lg border text-xs grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
           <div>
             <span className="text-muted-foreground block text-[11px]">Shareholder Name</span>
-            <span
-              className="font-bold text-foreground text-sm truncate block"
-              title={clientInfo?.full_name || "—"}
-            >
-              {clientInfo?.full_name || "—"}
+            <span className="font-bold text-foreground text-sm truncate block">
+              <NepaliText text={clientInfo?.full_name} />
             </span>
             {clientInfo?.father_name && (
               <span className="text-[10px] text-muted-foreground block truncate">
-                s/o {clientInfo.father_name}
+                s/o <NepaliText text={clientInfo.father_name} />
               </span>
             )}
           </div>

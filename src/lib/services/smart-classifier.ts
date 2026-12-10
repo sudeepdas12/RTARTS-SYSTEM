@@ -125,6 +125,8 @@ export interface ClassificationResult {
   classification_status?: "AUTO_CLASSIFIED" | "REVIEW_REQUIRED" | "MANUALLY_OVERRIDDEN";
 }
 
+import { formatNepaliDisplayText } from "../nepali-display";
+
 // 1. Known Statutory Tax-Exempt Funds & Retirement Trusts in Nepal (0% TDS)
 const STATUTORY_FUNDS_REGEX =
   /\b(NAGARIK\s*LAGANI\s*KOSH|CITIZEN\s*INVESTMENT\s*TRUST|\bCIT\b|CIT\s*-\s*CITIZEN|CIT\s*RETIREMENT|KARMACHARI\s*SANCHAYA\s*KOSH|EMPLOYEES?\s*PROVIDENT\s*FUND|\bEPF\b|SAMAJIK\s*SURAKSHA\s*KOSH|SOCIAL\s*SECURITY\s*FUND|\bSSF\b|AWAKASH\s*(KOSH|FUND|SCHEME)|UPADAN\s*(KOSH|FUND)|GRATUITY\s*(FUND|KOSH|TRUST|SCHEME)|PENSION\s*(FUND|KOSH|SCHEME|TRUST)|PROVIDENT\s*(FUND|KOSH)|RETIREMENT\s*(SCHEME|FUND|TRUST|KOSH)|TEACHERS?\s*(PROVIDENT|PENSION|WELFARE)\s*(FUND|KOSH)?|SHIKSHAK\s*KOSH|RED\s*CROSS|NEPAL\s*RED\s*CROSS|TAX\s*EXEMPT(ED)?|KAR\s*MUKTA)\b/i;
@@ -161,52 +163,67 @@ const HUMAN_TITLES_REGEX =
 const HUMAN_RELATIONSHIPS_REGEX =
   /\b(S\/O|D\/O|W\/O|H\/O|C\/O|S\/D\/W\s*OF|SON\s*OF|DAUGHTER\s*OF|WIFE\s*OF|CARE\s*OF|JT\.?\s*HOLDER|JOINT\s*HOLDER|\(MINOR\)|MINOR)\b/i;
 
-// 7. Common Nepali Surnames (High-Confidence Human Names)
+// 7. Common Nepali Surnames, Middle-Name Lineage Tokens, & Initial-Surname Patterns
 const NEPALI_SURNAMES_REGEX =
-  /\b(SHRESTHA|SHARMA|THAPA|GIRI|SUBEDI|ONTA|POKHAREL|ADHIKARI|KARKI|BHATTARAI|GURUNG|MAGAR|TAMANG|RAI|LIMBU|SHAKYA|BAJRACHARYA|JOSHI|PRADHAN|PANDEY|KHATRI|DAHAL|GAUTAM|BASNET|BISTA|REGMI|NEUPANE|RIJAL|SIGDEL|ACHARYA|GHIMIRE|POUDEL|KHADKA|TIWARI|BARAL|ARYAL|TRIPATHI|JHA|YADAV|MAHATO|CHAUDHARY|SHAH|SINGH|RANA|MALLA|KSHETRI|PANT|UPADHYAYA|BHATTA|PANTHI|DHAKAL|LAMICHHANE|KANDEL|GYAWALI|CHAPAGAIN|DEVCOTA|DHUNGANA|BHANDARI|ALE|PUN|GHALE|ROKAYA|BOHARA|RAWAT|BANIYA|SILWAL|MAHARJAN|DANGOL|MANANDHAR|KASAJU|SUWAL|DONGOL|PRACHAND|MANDAL|SANGHAI|AGRAWAL|GUPTA|SAH|MISHRA|LAMSAL|DURA|PYAKUREL|RAUNIYAR|PRAJAPATI|PANGENI|CHITRAKAR|KUIKEL)\b/i;
+  /\b(SHRESTHA|SHERSTHA|SHARMA|THAPA|GIRI|SUBEDI|ONTA|POKHAREL|POKHREL|ADHIKARI|KARKI|BHATTARAI|GURUNG|MAGAR|TAMANG|RAI|LIMBU|SHAKYA|SAKYA|BAJRACHARYA|JOSHI|JOSHY|PRADHAN|PANDEY|PANDAY|KHATRI|DAHAL|GAUTAM|BASNET|BASNYAT|BASNYAL|BISTA|REGMI|NEUPANE|NAUPANE|RIJAL|SIGDEL|ACHARYA|GHIMIRE|POUDEL|PAUDEL|KHADKA|TIWARI|BARAL|ARYAL|TRIPATHI|JHA|YADAV|MAHATO|CHAUDHARY|SHAH|SINGH|RANA|MALLA|KSHETRI|CHHETRI|CHHETRY|PANT|UPADHYAYA|UPADHYAY|BHATTA|PANTHI|DHAKAL|LAMICHHANE|KANDEL|GYAWALI|GNAWALI|CHAPAGAIN|DEVCOTA|DEVKOTA|DHUNGANA|BHANDARI|ALE|PUN|GHALE|ROKAYA|BOHARA|BOHORA|RAWAT|BANIYA|SILWAL|MAHARJAN|DANGOL|MANANDHAR|KASAJU|SUWAL|DONGOL|PRACHAND|MANDAL|SANGHAI|AGRAWAL|GUPTA|SAH|MISHRA|LAMSAL|DURA|PYAKUREL|RAUNIYAR|PRAJAPATI|PANGENI|CHITRAKAR|KUIKEL|KOIRALA|KHANAL|SAPKOTA|PATHAK|NIRAULA|TIMALSINA|TIMILSINA|MARASINI|BELBASE|SHERPA|LAMA|PURI|DHITAL|DAWADI|DUWADI|PARAJULI|KAFLE|PHUYAL|KHAREL|SHAHI|RIMAL|RYMAL|BASKOTA|SANJEL|DHUNGEL|YOGI|GAIRE|KHADGI|KUSHWAHA|GOTAME|PAKHRIN|DHAMALA|RANJIT|RANJITKAR|RUPAKHETI|CHHATKULI|ABASTHI|RAGHUBANSHI|UPRETY|AGRAHARI|KOIRALA|NEPAL)\b/i;
+
+const NEPALI_MIDDLE_NAME_HUMAN_REGEX =
+  /^[A-Z][A-Za-z]+\s+(?:BAHADUR|PRASAD|KUMAR|KUMARI|DEVI|MAYA|LAL|MAN|RAJ|RATNA|KRISHNA|NATH|KANTA|BDR|PD)(?:\s+[A-Z][A-Za-z.()]+)+$/i;
+
+const NEPALI_INITIAL_SURNAME_REGEX =
+  /^[A-Z][A-Za-z]{2,}(?:\s+[A-Z][A-Za-z]+)*\s+(?:K\.?C|G\.?C|B\.?C|D\.?C)\.?$/i;
 
 /**
  * Authoritative Smart Classifier
  */
 export function smartClassify(input: ClassificationInput): ClassificationResult {
-  const rawName = String(
-    input.full_name ||
-      input.fullName ||
-      input.name ||
-      input.NAME ||
-      input.client_name ||
-      input.clientName ||
-      input.company_name ||
-      input.companyName ||
-      "",
+  const rawName = formatNepaliDisplayText(
+    String(
+      input.full_name ||
+        input.fullName ||
+        input.name ||
+        input.NAME ||
+        input.client_name ||
+        input.clientName ||
+        input.company_name ||
+        input.companyName ||
+        "",
+    ),
   ).trim();
 
   const nameUpper = rawName.toUpperCase();
+  const cleanNameForPersonMatch = rawName.replace(/\s*\((?:NA\.?|N\/A|MINOR)\)\s*/gi, " ").trim();
   const isJointHumanHolder = /\s+(\/|&|\+)\s+/.test(nameUpper);
 
   // Family Lineage
-  const father = String(
-    input.father_name ||
-      input.fatherName ||
-      input.FATHER_NAME ||
-      input["FATHER'S NAME"] ||
-      input.FATHER_NAME_MOTHER_NAME ||
-      "",
+  const father = formatNepaliDisplayText(
+    String(
+      input.father_name ||
+        input.fatherName ||
+        input.FATHER_NAME ||
+        input["FATHER'S NAME"] ||
+        input.FATHER_NAME_MOTHER_NAME ||
+        "",
+    ),
   ).trim();
-  const gfather = String(
-    input.grandfather_name ||
-      input.grandfatherName ||
-      input.GRANDFATHER_NAME ||
-      input["GRANDFATHER'S NAME"] ||
-      input.GRANDFATHER_NAME_SPOUSE_NAME ||
-      "",
+  const gfather = formatNepaliDisplayText(
+    String(
+      input.grandfather_name ||
+        input.grandfatherName ||
+        input.GRANDFATHER_NAME ||
+        input["GRANDFATHER'S NAME"] ||
+        input.GRANDFATHER_NAME_SPOUSE_NAME ||
+        "",
+    ),
   ).trim();
-  const mother = String(input.mother_name || "").trim();
-  const spouse = String(input.spouse_name || "").trim();
+  const mother = formatNepaliDisplayText(String(input.mother_name || "")).trim();
+  const spouse = formatNepaliDisplayText(String(input.spouse_name || "")).trim();
 
   // Guardian Details (Minors - only person names indicate guardian presence)
-  const guardian = String(
-    input.guardian_name || input.guardianName || input.GUARDIAN_NAME || input.GUARDIAN || "",
+  const guardian = formatNepaliDisplayText(
+    String(
+      input.guardian_name || input.guardianName || input.GUARDIAN_NAME || input.GUARDIAN || "",
+    ),
   ).trim();
 
   // Personal Credentials & Demographics
@@ -774,7 +791,9 @@ export function smartClassify(input: ClassificationInput): ClassificationResult 
           hasPersonalOccupation,
         ) ||
         Boolean(hasHumanTitle || hasHumanRelationship || isJointHumanHolder) ||
-        NEPALI_SURNAMES_REGEX.test(nameUpper);
+        NEPALI_SURNAMES_REGEX.test(nameUpper) ||
+        NEPALI_MIDDLE_NAME_HUMAN_REGEX.test(cleanNameForPersonMatch) ||
+        NEPALI_INITIAL_SURNAME_REGEX.test(cleanNameForPersonMatch);
 
       if (!hasHumanEvidence) {
         // Public tranche shareholder with NO family lineage, credentials, or personal surname
@@ -805,9 +824,14 @@ export function smartClassify(input: ClassificationInput): ClassificationResult 
   }
 
   // =========================================================================
-  // TIER 7: Joint human accounts & Nepali Human Surname Detection
+  // TIER 7: Joint human accounts & Nepali Human Surname / Middle-Name Detection
   // =========================================================================
-  if (isJointHumanHolder || NEPALI_SURNAMES_REGEX.test(nameUpper)) {
+  const hasNepaliPersonStructure =
+    NEPALI_SURNAMES_REGEX.test(nameUpper) ||
+    NEPALI_MIDDLE_NAME_HUMAN_REGEX.test(cleanNameForPersonMatch) ||
+    NEPALI_INITIAL_SURNAME_REGEX.test(cleanNameForPersonMatch);
+
+  if (isJointHumanHolder || hasNepaliPersonStructure) {
     const segment: PayeeSegment = isPromoterSegment
       ? "PROMOTER"
       : isLocalSegment
@@ -869,7 +893,7 @@ export function smartClassify(input: ClassificationInput): ClassificationResult 
       hasPersonalOccupation,
     ) ||
     Boolean(hasHumanTitle || hasHumanRelationship || isJointHumanHolder) ||
-    NEPALI_SURNAMES_REGEX.test(nameUpper);
+    hasNepaliPersonStructure;
 
   if (!rawName || rawName === "Ram Shyam" || !hasAnyHumanProof) {
     return {

@@ -31,7 +31,6 @@ export interface ChunkOptions {
   userId?: string;
   isPreCalculated?: boolean;
   isRawInputFile?: boolean;
-  preetiEncodedText?: boolean;
   queryClient?: any;
 }
 

@@ -13,10 +13,27 @@ import {
   loadTaxRules,
   type TaxRule,
 } from "./tax-rules.service";
-import { convertPreetiClientFields } from "@/lib/preeti-text";
 import { normalizeNID } from "@/lib/validation-engine";
 
 const EDGE_CHUNK_TIMEOUT_MS = 60000;
+
+// Skip dead local Edge Runtime by default (avoids 8s HTTP 500 stalls when supabase_edge_runtime is stopped).
+// Set VITE_ENABLE_LOCAL_EDGE_FUNCTIONS=true to opt into local edge function execution.
+let _edgeImportUnavailable = false;
+function isEdgeImportEnabled(): boolean {
+  if (_edgeImportUnavailable) return false;
+  try {
+    const env = (import.meta as any)?.env || {};
+    const url = String(env.VITE_SUPABASE_URL || "");
+    const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(url);
+    if (isLocal && env.VITE_ENABLE_LOCAL_EDGE_FUNCTIONS !== "true") {
+      return false;
+    }
+  } catch {
+    // ignore env lookup errors in non-Vite runtimes
+  }
+  return true;
+}
 
 function parseCleanNumber(val: unknown): number {
   if (typeof val === "number") return Number.isFinite(val) ? val : 0;
@@ -346,34 +363,40 @@ export const ImportService = {
     computedNet: number;
     errors: any[];
   }> {
-    try {
-      const edgeCall = supabase.functions.invoke("process-import-chunk", {
-        body: {
-          dryRun: true,
-          uploadId: "dry-run-" + crypto.randomUUID(),
-          chunkData: chunkData.slice(0, 1000),
-          targetTable,
-          ...options,
-        },
-      });
-      const dryRunTimeout = new Promise<{ data: null; error: Error }>((resolve) =>
-        setTimeout(() => resolve({ data: null, error: new Error("dryRun timeout") }), 3000),
-      );
-      const { data, error } = await Promise.race([edgeCall, dryRunTimeout]);
+    if (isEdgeImportEnabled()) {
+      try {
+        const edgeCall = supabase.functions.invoke("process-import-chunk", {
+          body: {
+            dryRun: true,
+            uploadId: "dry-run-" + crypto.randomUUID(),
+            chunkData: chunkData.slice(0, 1000),
+            targetTable,
+            ...options,
+          },
+        });
+        const dryRunTimeout = new Promise<{ data: null; error: Error }>((resolve) =>
+          setTimeout(() => resolve({ data: null, error: new Error("dryRun timeout") }), 3000),
+        );
+        const { data, error } = await Promise.race([edgeCall, dryRunTimeout]);
 
-      if (!error && data?.success && data?.metrics) {
-        return {
-          success: true,
-          totalRows: data.metrics.totalRows || chunkData.length,
-          validRows: data.metrics.validRows || 0,
-          computedGross: Number(data.metrics.computedGross || 0),
-          computedTax: Number(data.metrics.computedTax || 0),
-          computedNet: Number(data.metrics.computedNet || 0),
-          errors: data.errors || [],
-        };
+        if (!error && data?.success && data?.metrics) {
+          return {
+            success: true,
+            totalRows: data.metrics.totalRows || chunkData.length,
+            validRows: data.metrics.validRows || 0,
+            computedGross: Number(data.metrics.computedGross || 0),
+            computedTax: Number(data.metrics.computedTax || 0),
+            computedNet: Number(data.metrics.computedNet || 0),
+            errors: data.errors || [],
+          };
+        }
+        if (error) {
+          _edgeImportUnavailable = true;
+        }
+      } catch (e) {
+        _edgeImportUnavailable = true;
+        console.debug("Server dry-run invoke failed, using authoritative engine fallback:", e);
       }
-    } catch (e) {
-      console.debug("Server dry-run invoke failed, using authoritative engine fallback:", e);
     }
 
     let computedGross = 0;
@@ -443,7 +466,6 @@ export const ImportService = {
       userId?: string;
       isPreCalculated?: boolean;
       isRawInputFile?: boolean;
-      preetiEncodedText?: boolean;
       daysCount?: number;
       dayCountConvention?: string;
       faceValue?: number;
@@ -499,10 +521,6 @@ export const ImportService = {
       });
     });
 
-    if (options?.preetiEncodedText) {
-      chunkData = chunkData.map((row) => convertPreetiClientFields(row));
-    }
-
     if (options?.fileHash && !(sharedContext as any)?.duplicateChecked) {
       if (sharedContext) (sharedContext as any).duplicateChecked = true;
       try {
@@ -515,7 +533,7 @@ export const ImportService = {
       }
     }
 
-    if (!(sharedContext as any)?.edgeUnavailable) {
+    if (!(sharedContext as any)?.edgeUnavailable && isEdgeImportEnabled()) {
       try {
         const edgeCall = supabase.functions.invoke("process-import-chunk", {
           body: {
@@ -570,12 +588,12 @@ export const ImportService = {
         }
         const errMsg = error?.message || data?.error || "unknown error";
         if (
-          sharedContext &&
-          /503|502|504|FunctionsFetchError|Failed to send a request|timeout|unreachable/i.test(
+          /500|502|503|504|non-2xx|FunctionsHttpError|FunctionsFetchError|Failed to send a request|timeout|unreachable/i.test(
             String(errMsg),
           )
         ) {
-          (sharedContext as any).edgeUnavailable = true;
+          _edgeImportUnavailable = true;
+          if (sharedContext) (sharedContext as any).edgeUnavailable = true;
         }
         console.warn(
           "Edge function returned no usable result, falling back to batched client-side processing:",

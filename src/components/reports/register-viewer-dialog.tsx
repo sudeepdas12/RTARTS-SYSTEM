@@ -40,6 +40,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { ReportService, type ReportFilters } from "@/lib/services/report.service";
 import { REPORT_COLUMNS, type ReportId } from "./reports-config";
+import { isNepaliTextColumn } from "@/lib/nepali-display";
+import { NepaliText } from "@/components/nepali-text";
 
 export interface RegisterViewerDialogProps {
   reportId: ReportId | null;
@@ -54,7 +56,10 @@ export interface RegisterViewerDialogProps {
   onExport: (
     id: ReportId,
     kind: "xlsx" | "pdf",
-    options?: { companyId?: string; search?: string },
+    options?: {
+      companyId?: string;
+      search?: string;
+    },
   ) => void;
   isExporting: boolean;
   onSelectReport?: (id: ReportId) => void;
@@ -252,13 +257,22 @@ export function RegisterViewerDialog({
       );
     }
 
+    if (isNepaliTextColumn(dataKey)) {
+      return <NepaliText text={String(val)} className="text-xs" />;
+    }
+
     return <span className="text-xs">{String(val)}</span>;
   };
 
+  const activeCompanyLabel =
+    dialogCompanyId === "all"
+      ? "All Companies"
+      : companies?.find((c) => c.id === dialogCompanyId)?.company_name || companyName;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-6xl w-[95vw] h-[90vh] flex flex-col p-0 gap-0">
-        <DialogHeader className="p-4 border-b bg-muted/30 shrink-0">
+      <DialogContent className="max-w-6xl w-[95vw] h-[90vh] flex flex-col p-0 gap-0 bg-background">
+        <DialogHeader className="p-4 pr-12 border-b bg-muted/30 shrink-0">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
@@ -267,7 +281,7 @@ export function RegisterViewerDialog({
                   {reportTitle}
                 </DialogTitle>
                 <Badge variant="secondary" className="text-xs font-normal">
-                  {companyName}
+                  {activeCompanyLabel}
                 </Badge>
                 {serverTotals && serverTotals.total_records > 0 && (
                   <Badge
@@ -283,7 +297,7 @@ export function RegisterViewerDialog({
                 {reportDescription}
               </DialogDescription>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -307,7 +321,10 @@ export function RegisterViewerDialog({
                 disabled={isExporting || isLoading || totalCount === 0}
                 onClick={() =>
                   reportId &&
-                  onExport(reportId, "pdf", { companyId: dialogCompanyId, search: debouncedSearch })
+                  onExport(reportId, "pdf", {
+                    companyId: dialogCompanyId,
+                    search: debouncedSearch,
+                  })
                 }
               >
                 <FileText className="mr-1.5 h-3.5 w-3.5 text-rose-600" />
@@ -333,8 +350,8 @@ export function RegisterViewerDialog({
                 </span>
                 <span className="font-bold font-mono">
                   {debouncedSearch
-                    ? `${totalCount.toLocaleString()} / ${(serverTotals?.total_records ?? totalCount).toLocaleString()}`
-                    : (serverTotals?.total_records ?? totalCount).toLocaleString()}
+                    ? `${totalCount.toLocaleString()} / ${Math.max(totalCount, serverTotals?.total_records ?? 0).toLocaleString()}`
+                    : Math.max(totalCount, serverTotals?.total_records ?? 0).toLocaleString()}
                 </span>
               </div>
               {(serverTotals?.total_gross ?? 0) > 0 && (

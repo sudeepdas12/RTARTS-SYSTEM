@@ -3,6 +3,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useMemo, useEffect } from "react";
 import { useDebounce } from "@/hooks/use-debounce";
 import { PageHeader } from "@/components/page-header";
+import { NepaliText } from "@/components/nepali-text";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
 import { supabase } from "@/integrations/supabase/client";
 import { PaymentGenerator } from "@/lib/payment-generator";
 import { exportToExcel, exportMultiSheetExcel } from "@/lib/xlsx-utils";
@@ -874,15 +876,15 @@ function PaymentsRoute() {
 
       return {
         "S.N": idx + 1,
-        "Shareholder / Payee Name": item.clients?.full_name || "Unknown",
+        "Shareholder / Payee Name": formatNepaliDisplayText(item.clients?.full_name) || "Unknown",
         BOID: item.clients?.boid || "",
         "PAN / Citizenship No": panOrCitizenship,
         "Investor Classification": label,
         "Category Code": rawCode,
         Segment: item.clients?.payee_segment || "",
-        "Bank Name": item.bank_name || item.clients?.bank_name || "",
+        "Bank Name": formatNepaliDisplayText(item.bank_name || item.clients?.bank_name),
         "Bank Account No": item.bank_account_no || item.clients?.bank_account_no || "",
-        "Bank Branch": item.clients?.bank_branch || "",
+        "Bank Branch": formatNepaliDisplayText(item.clients?.bank_branch),
         "Gross Amount (NPR)": Number(item.gross_amount || 0),
         "Tax / TDS Amount (NPR)": Number(item.tax_amount || 0),
         "Net Payable (NPR)": Number(item.net_amount || 0),
@@ -961,7 +963,7 @@ function PaymentsRoute() {
       const client = (item.clients || {}) as Record<string, any>;
       return {
         id: item.id,
-        payeeName: client.full_name || "Shareholder",
+        payeeName: formatNepaliDisplayText(client.full_name) || "Shareholder",
         boid: client.boid || "",
         phone: client.phone || "",
         email: client.email || undefined,
@@ -971,7 +973,10 @@ function PaymentsRoute() {
         fiscalYear: batch.fiscal_year || "",
         amount: Number(item.net_amount || item.gross_amount || 0),
         reference: item.connectips_ref || item.payment_reference || undefined,
-        bankName: item.bank_name || client.bank_name || undefined,
+        bankName:
+          item.bank_name || client.bank_name
+            ? formatNepaliDisplayText(item.bank_name || client.bank_name)
+            : undefined,
       };
     });
 
@@ -1132,7 +1137,8 @@ function PaymentsRoute() {
           "S.N": idx + 1,
           "Company Code": p.companies?.company_code || "",
           "Company Name": p.companies?.company_name || "",
-          "Shareholder / Payee Name": p.clients?.full_name || p.full_name || "Unknown",
+          "Shareholder / Payee Name":
+            formatNepaliDisplayText(p.clients?.full_name || p.full_name) || "Unknown",
           BOID: p.clients?.boid || p.boid || "",
           "PAN / Citizenship No": panOrCitizenship,
           "Investor Classification": label,
@@ -1900,7 +1906,9 @@ function PaymentsRoute() {
                         </button>
                       </TableCell>
                       <TableCell>
-                        <div className="font-medium">{p.client?.full_name || "Shareholder"}</div>
+                        <div className="font-medium">
+                          <NepaliText text={p.client?.full_name} fallback="Shareholder" />
+                        </div>
                         <div className="text-[10px] text-muted-foreground">
                           {p.client?.holder_type || "Public"}
                         </div>
@@ -1925,7 +1933,7 @@ function PaymentsRoute() {
                       </TableCell>
                       <TableCell>
                         <div className="truncate max-w-[150px]">
-                          {p.bank_name || p.client?.bank_name || "—"}
+                          <NepaliText text={p.bank_name || p.client?.bank_name} />
                         </div>
                         <div className="font-mono text-[10px] text-muted-foreground">
                           {p.bank_account_no || p.client?.bank_account_no || "—"}
@@ -2538,7 +2546,7 @@ function PaymentsRoute() {
                           <TableCell>
                             <div>
                               <p className="font-medium text-sm">
-                                {item.clients?.full_name || "Shareholder"}
+                                <NepaliText text={item.clients?.full_name} fallback="Shareholder" />
                               </p>
                               <p className="font-mono text-xs text-muted-foreground">
                                 {item.clients?.boid || item.client_id.slice(0, 12)}
@@ -2547,7 +2555,10 @@ function PaymentsRoute() {
                           </TableCell>
                           <TableCell>
                             <div className="text-sm">
-                              {item.bank_name || item.clients?.bank_name || "N/A"}
+                              <NepaliText
+                                text={item.bank_name || item.clients?.bank_name}
+                                fallback="N/A"
+                              />
                             </div>
                             {(item.connectips_ref || item.payment_reference) && (
                               <div className="font-mono text-[11px] text-muted-foreground">

@@ -34,6 +34,8 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import { formatNepaliDisplayText } from "@/lib/nepali-display";
+import { NepaliText } from "@/components/nepali-text";
 import {
   Pencil,
   Plus,
@@ -1017,12 +1019,12 @@ function DividendPage() {
           company_code: c?.company_code ?? "",
           company_name: c?.company_name ?? "",
           client_code: cl?.client_code ?? "",
-          client_name: cl?.full_name ?? "",
+          client_name: formatNepaliDisplayText(cl?.full_name),
           boid: cl?.boid ?? "",
           holder_type: cl?.holder_type ?? "",
           classification: p.payee_classification || cl?.payee_classification || "",
           pan_or_citizenship: cl?.pan_or_citizenship ?? "",
-          bank_name: p.bank_name || cl?.bank_name || "",
+          bank_name: formatNepaliDisplayText(p.bank_name || cl?.bank_name),
           bank_account_no: p.bank_account_no || cl?.bank_account_no || "",
           shares_held: p.shares_held,
           dividend_rate: p.dividend_rate,
@@ -1080,12 +1082,12 @@ function DividendPage() {
           company_code: c?.company_code ?? "",
           company_name: c?.company_name ?? "",
           client_code: cl?.client_code ?? "",
-          client_name: cl?.full_name ?? "",
+          client_name: formatNepaliDisplayText(cl?.full_name),
           boid: cl?.boid ?? "",
           holder_type: cl?.holder_type ?? "",
           classification: p.payee_classification || cl?.payee_classification || "",
           pan_or_citizenship: cl?.pan_or_citizenship ?? "",
-          bank_name: p.bank_name || cl?.bank_name || "",
+          bank_name: formatNepaliDisplayText(p.bank_name || cl?.bank_name),
           bank_account_no: p.bank_account_no || cl?.bank_account_no || "",
           shares_held: p.shares_held,
           dividend_rate: p.dividend_rate,
@@ -2010,49 +2012,49 @@ function DividendPage() {
 
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
           <CardContent className="p-4 flex items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Gross Dividend Pool
               </div>
-              <div className="text-xl font-bold font-mono tracking-tight mt-1">
+              <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 tabular-nums break-words">
                 NPR {fmt(totals.gross)}
               </div>
               <div className="text-[11px] text-muted-foreground mt-0.5">
                 Gross pre-tax dividend entitlement
               </div>
             </div>
-            <div className="h-10 w-10 rounded-full bg-blue-500/10 flex items-center justify-center text-blue-600 shrink-0">
-              <Coins className="h-5 w-5" />
+            <div className="hidden sm:flex h-9 w-9 rounded-full bg-blue-500/10 items-center justify-center text-blue-600 shrink-0">
+              <Coins className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
           <CardContent className="p-4 flex items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 TDS Tax Withheld
               </div>
-              <div className="text-xl font-bold font-mono tracking-tight mt-1 text-rose-600 dark:text-rose-400">
+              <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 text-rose-600 dark:text-rose-400 tabular-nums break-words">
                 NPR {fmt((totals.tax ?? 0) + (totals.bonusTax ?? 0))}
               </div>
               <div className="text-[11px] text-muted-foreground mt-0.5">
                 Cash & bonus tax withholding
               </div>
             </div>
-            <div className="h-10 w-10 rounded-full bg-rose-500/10 flex items-center justify-center text-rose-600 shrink-0">
-              <Receipt className="h-5 w-5" />
+            <div className="hidden sm:flex h-9 w-9 rounded-full bg-rose-500/10 items-center justify-center text-rose-600 shrink-0">
+              <Receipt className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
           <CardContent className="p-4 flex items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Bonus Shares Allotted
               </div>
-              <div className="text-xl font-bold font-mono tracking-tight mt-1 text-amber-600">
+              <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 text-amber-600 tabular-nums break-words">
                 {(totals.bonusIssued ?? 0).toLocaleString()}{" "}
                 <span className="text-xs font-normal">Kitta</span>
               </div>
@@ -2060,19 +2062,19 @@ function DividendPage() {
                 Capitalized bonus share pool
               </div>
             </div>
-            <div className="h-10 w-10 rounded-full bg-amber-500/10 flex items-center justify-center text-amber-600 shrink-0">
-              <Gift className="h-5 w-5" />
+            <div className="hidden sm:flex h-9 w-9 rounded-full bg-amber-500/10 items-center justify-center text-amber-600 shrink-0">
+              <Gift className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
           <CardContent className="p-4 flex items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Net Dividend Payable
               </div>
-              <div className="text-xl font-bold font-mono tracking-tight mt-1 text-foreground">
+              <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 text-foreground tabular-nums break-words">
                 NPR {fmt(totals.net)}
               </div>
               <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-1.5 font-mono">
@@ -2085,8 +2087,8 @@ function DividendPage() {
                 </span>
               </div>
             </div>
-            <div className="h-10 w-10 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0">
-              <Wallet className="h-5 w-5" />
+            <div className="hidden sm:flex h-9 w-9 rounded-full bg-emerald-500/10 items-center justify-center text-emerald-600 shrink-0">
+              <Wallet className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
@@ -2851,11 +2853,8 @@ function DividendPage() {
 
                         {/* 2. Shareholder & BOID */}
                         <TableCell className="py-2 px-2">
-                          <div
-                            className="font-medium text-xs text-foreground truncate max-w-[185px]"
-                            title={cl?.full_name ?? undefined}
-                          >
-                            {cl?.full_name ?? "—"}
+                          <div className="font-medium text-xs text-foreground truncate max-w-[185px]">
+                            <NepaliText text={cl?.full_name} />
                           </div>
                           <div className="mt-0.5">
                             {cl?.boid ? (
@@ -2874,11 +2873,8 @@ function DividendPage() {
                             )}
                           </div>
                           {cl?.father_name && (
-                            <div
-                              className="text-[10px] text-muted-foreground truncate leading-tight mt-0.5 block max-w-[185px]"
-                              title={`s/o ${cl.father_name}`}
-                            >
-                              s/o {cl.father_name}
+                            <div className="text-[10px] text-muted-foreground truncate leading-tight mt-0.5 block max-w-[185px]">
+                              s/o <NepaliText text={cl.father_name} />
                             </div>
                           )}
                         </TableCell>

@@ -3,6 +3,8 @@ import {
   redactSensitiveText,
   maskIdentifier,
   triageClassificationQueue,
+  detectBulkClassificationConflicts,
+  buildCategorySummaries,
   triageWorkbookMappings,
   clusterReconciliationExceptions,
 } from "./hitl-triage-agent.service";
@@ -161,5 +163,78 @@ describe("HITL Triage Agent Service", () => {
     ).toBe(true);
     expect(clusters.find((c) => c.category === "UNMATCHED_SWEEP_OR_PRIOR_FY")?.itemCount).toBe(1);
     expect(clusters.find((c) => c.category === "REFERENCE_OR_AMOUNT_VARIANCE")?.itemCount).toBe(1);
+  });
+
+  it("assigns decoded actionable buckets and flags conflicting bulk assignments", () => {
+    const queue = [
+      { id: "n1", full_name: "क्ल्क्ष्न्म्ज्ब् द्यज्ब्त्त्ब् ९ल्ब्।०", boid: "0000000000010777" },
+      { id: "i1", full_name: "CIVIL BANK LIMITED", boid: "1301010000000111" },
+      { id: "e1", full_name: "NABIL BALANCED FUND-II", boid: "1301010000000222" },
+      { id: "m1", full_name: "C TEN", boid: "1301010000000333" },
+    ];
+
+    const summary = triageClassificationQueue(queue);
+    expect(summary.proposals[0].shareholderName).toBe("SNIGDHA BHATTA (NA.)");
+    expect(summary.proposals[0].bucket).toBe("READY_NATURAL_PERSON");
+    expect(summary.proposals[1].bucket).toBe("READY_INSTITUTION");
+    expect(summary.proposals[2].bucket).toBe("READY_TAX_EXEMPT");
+    expect(summary.proposals[3].bucket).toBe("NEEDS_HUMAN_JUDGMENT");
+    expect(summary.byBucket).toEqual({
+      READY_NATURAL_PERSON: 1,
+      READY_INSTITUTION: 1,
+      READY_TAX_EXEMPT: 1,
+      NEEDS_HUMAN_JUDGMENT: 1,
+    });
+
+    const underWithholding = detectBulkClassificationConflicts(summary.proposals, "NATURAL_PERSON");
+    expect(underWithholding.hasConflict).toBe(true);
+    expect(underWithholding.conflictCount).toBe(2);
+    expect(underWithholding.severity).toBe("critical");
+
+    const exemptMisuse = detectBulkClassificationConflicts([summary.proposals[0]], "TAX_EXEMPT");
+    expect(exemptMisuse.hasConflict).toBe(true);
+    expect(exemptMisuse.severity).toBe("critical");
+
+    const cleanInst = detectBulkClassificationConflicts(
+      [summary.proposals[1]],
+      "COMPANY_INSTITUTION",
+    );
+    expect(cleanInst.hasConflict).toBe(false);
+  });
+
+  it("summarizes queue categories with risk grouping, sorting, and live selection counts", () => {
+    const queue = [
+      { id: "n1", full_name: "RAM SHRESTHA", boid: "1301010000000101" },
+      { id: "n2", full_name: "SITA THAPA", boid: "1301010000000102" },
+      { id: "n3", full_name: "HARI TAMANG", boid: "1301010000000103" },
+      { id: "i1", full_name: "HIMALAYAN HOLDINGS PVT. LTD.", boid: "1301010000000201" },
+      { id: "u1", full_name: "JOHN DOE", boid: "1301010000000301" },
+      { id: "u2", full_name: "C TEN", boid: "1301010000000401" },
+    ];
+
+    const summary = triageClassificationQueue(queue);
+    const byId = new Map(summary.proposals.map((p) => [p.clientId, p]));
+    const selected = new Set(["n1", "n3", "i1"]);
+
+    const categories = buildCategorySummaries(queue, byId, selected);
+    expect(categories[0].tag).toBe("Nepali Individual (Name / Surname)");
+    expect(categories[0].count).toBe(3);
+    expect(categories[0].selectedCount).toBe(2);
+    expect(categories[0].requiresHumanJudgment).toBe(false);
+    expect(categories[0].suggestedClassSummary).toBe("NATURAL_PERSON");
+
+    const inst = categories.find((c) => c.tag === "Corporate Suffix (Pvt. Ltd. / Ltd.)");
+    expect(inst?.count).toBe(1);
+    expect(inst?.selectedCount).toBe(1);
+    expect(inst?.requiresHumanJudgment).toBe(false);
+    expect(inst?.suggestedClassSummary).toBe("COMPANY_INSTITUTION");
+
+    const unverified = categories.find((c) => c.tag === "Unverified Name (No Lineage / Surname)");
+    expect(unverified?.requiresHumanJudgment).toBe(true);
+    expect(unverified?.selectedCount).toBe(0);
+
+    const shortAcronym = categories.find((c) => c.tag === "Short / Acronym / Ambiguous Entity");
+    expect(shortAcronym?.requiresHumanJudgment).toBe(true);
+    expect(shortAcronym?.clientIds).toEqual(["u2"]);
   });
 });

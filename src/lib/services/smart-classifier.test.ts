@@ -496,5 +496,28 @@ describe("Smart Shareholder Classification Engine (Ultra-Smart & Multi-Tier)", (
       expect(personWithTitle.payee_classification).toBe("NATURAL_PERSON");
       expect(personWithTitle.payee_category).toBe("PUBLIC");
     });
+
+    it("decodes Preeti-garbled names and detects Nepali middle-name & initial-surname individuals safely", () => {
+      const snigdha = smartClassify({ full_name: "क्ल्क्ष्न्म्ज्ब् द्यज्ब्त्त्ब् ९ल्ब्।०" });
+      expect(snigdha.payee_classification).toBe("NATURAL_PERSON");
+
+      const mira = smartClassify({ full_name: "ःक्ष्च्ब् च्ब्न्ज्ग्द्यब्ल्क्ज्क्ष्" });
+      expect(mira.payee_classification).toBe("NATURAL_PERSON");
+
+      for (const person of [
+        "TIKA BAHADUR SANJEL",
+        "RAMESHOWAR PRASAD KOIRALA",
+        "SHREEJANA K.C.",
+        "PRABIN PATHAK",
+      ]) {
+        expect(smartClassify({ full_name: person }).payee_classification).toBe("NATURAL_PERSON");
+      }
+
+      for (const ambiguous of ["C TEN", "S.S BINAYAK", "SAMBRIDDHA", "B.O.K."]) {
+        const res = smartClassify({ full_name: ambiguous });
+        expect(res.payee_classification).toBe("UNCLASSIFIED");
+        expect(res.classification_status).toBe("REVIEW_REQUIRED");
+      }
+    });
   });
 });

@@ -2,6 +2,11 @@ import type { ColumnMapping, ParsedExcelData, ParsedSheetData } from "@/lib/exce
 import type { PayeeClassification, PayeeSegment } from "@/lib/classification-review.functions";
 import { resolveMappedSheetColumns } from "@/lib/pre-import-triage";
 import type { ReconciliationExceptionItem, ReconciliationMatch } from "@/lib/reconciliation-engine";
+import { formatNepaliDisplayText } from "../nepali-display";
+import { smartClassify } from "./smart-classifier";
+
+export type TriageBucket =
+  "READY_NATURAL_PERSON" | "READY_INSTITUTION" | "READY_TAX_EXEMPT" | "NEEDS_HUMAN_JUDGMENT";
 
 export interface ClassificationTriageInput {
   id: string;
@@ -13,6 +18,11 @@ export interface ClassificationTriageInput {
   classification_status?: string | null;
   classification_source?: string | null;
   pan_or_citizenship?: string | null;
+  pan_no?: string | null;
+  citizenship_no?: string | null;
+  father_name?: string | null;
+  grandfather_name?: string | null;
+  date_of_birth?: string | null;
 }
 
 export interface ClassificationTriageProposal {
@@ -27,6 +37,8 @@ export interface ClassificationTriageProposal {
   rationale: string;
   matchedSignals: string[];
   requiresHumanJudgment: boolean;
+  bucket: TriageBucket;
+  patternTag: string;
 }
 
 export interface ClassificationTriageSummary {
@@ -34,7 +46,20 @@ export interface ClassificationTriageSummary {
   highConfidenceCount: number;
   needsHumanJudgmentCount: number;
   bySuggestedClass: Record<PayeeClassification, number>;
+  byBucket: Record<TriageBucket, number>;
   proposals: ClassificationTriageProposal[];
+}
+
+export interface BulkConflictReport {
+  hasConflict: boolean;
+  conflictCount: number;
+  severity: "none" | "warning" | "critical";
+  summary: string;
+  sampleRows: Array<{
+    clientId: string;
+    name: string;
+    reason: string;
+  }>;
 }
 
 export interface MappingRepairSuggestion {
@@ -110,12 +135,13 @@ const TAX_EXEMPT_KEYWORDS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\bmutual\s*fund\b/i, label: "Mutual Fund" },
   { pattern: /\byojana\b/i, label: "Scheme / Yojana" },
   {
-    pattern: /\b(samriddhi|sajhedari|nibl\s+sahabhagita|balanced\s+fund|equity\s+fund)\b/i,
+    pattern:
+      /\b(samriddhi|sajhedari|nibl\s+sahabhagita|balanced\s+fund|equity\s+fund|growth\s+fund|pragati\s+fund|select\s+fund|systematic\s+investment|equity\s+oriented|kosh)\b/i,
     label: "Pooled Fund Scheme",
   },
   {
     pattern:
-      /\b(sanchaya\s*kosh|provident\s*fund|retirement\s*fund|social\s*security\s*fund|citizen\s*investment\s*trust|nagarik\s*lagani)\b/i,
+      /\b(sanchaya\s*kosh|provident\s*fund|retirement\s*fund|social\s*security\s*fund|citizen\s*investment\s*trust|citizen\s*unit\s*scheme|nagarik\s*lagani)\b/i,
     label: "Statutory Retirement Fund",
   },
 ];
@@ -138,21 +164,38 @@ const PUBLIC_LEGAL_KEYWORDS: Array<{ pattern: RegExp; label: string }> = [
   },
 ];
 
-const INSTITUTIONAL_KEYWORDS: Array<{ pattern: RegExp; label: string }> = [
+const STRONG_CORPORATE_KEYWORDS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\b(pvt\.?\s*ltd\.?|private\s+limited|p\.?\s*ltd\.?)\b/i, label: "Private Limited" },
-  { pattern: /\b(ltd\.?|limited|inc\.?|corp\.?|corporation|llc)\b/i, label: "Limited Corporation" },
+  {
+    pattern: /\b(ltd\.?|limited|inc\.?|corp\.?|corporation|llc|plc)\b/i,
+    label: "Limited Corporation",
+  },
   {
     pattern:
-      /\b(bank|finance|insurance|microfinance|laghubitta|hydropower|hydro|energy|capital|securities|ventures|holdings|investment|enterprises|traders|associates|company|sanstha|sahakari|co-?operative|udhyog|mills|hospital|hotel|resort|college|school)\b/i,
-    label: "Corporate / Financial Entity",
+      /\b(bank|bikas\s*bank|finance|insurance|reinsurance|bima|beema|microfinance|laghubitta|hydropower|jalabidhyut|securities|broking|stock\s*broker|capital|sahakari|co-?operative|hospital|university|college|academy)\b/i,
+    label: "Regulated Institutional Entity",
+  },
+];
+
+const WEAK_INSTITUTIONAL_KEYWORDS: Array<{ pattern: RegExp; label: string }> = [
+  {
+    pattern:
+      /\b(hydro|energy|ventures|holdings|investment|enterprises|traders|associates|company|sanstha|udhyog|mills|hotel|resort|school|security)\b/i,
+    label: "Commercial / Enterprise Marker",
   },
 ];
 
 const AMBIGUOUS_CUES =
-  /\b(c\/o|care\s+of|proprietor|proprietorship|firm|traders|trading|concern|suppliers?|stores?|group|pasal|studio|workshop|bhandar|hardware|agency)\b/i;
+  /\b(c\/o|care\s+of|proprietor|proprietorship|firm|traders|trading|concern|suppliers?|stores?|group|pasal|studio|workshop|bhandar|hardware|agency|vaule)\b/i;
 
 function classifySingleClient(client: ClassificationTriageInput): ClassificationTriageProposal {
-  const rawName = (client.full_name || "").trim();
+  const rawName = formatNepaliDisplayText(client.full_name).trim();
+  const decodedFather = client.father_name
+    ? formatNepaliDisplayText(client.father_name).trim()
+    : "";
+  const decodedGrandfather = client.grandfather_name
+    ? formatNepaliDisplayText(client.grandfather_name).trim()
+    : "";
   const holderHint = (client.holder_type || "").toUpperCase();
   const currentSeg = (client.payee_segment || "").toUpperCase();
   const suggestedSegment: PayeeSegment =
@@ -164,6 +207,7 @@ function classifySingleClient(client: ClassificationTriageInput): Classification
           ? "PUBLIC"
           : null;
 
+  const hasHumanLineage = Boolean(decodedFather || decodedGrandfather);
   const matchedSignals: string[] = [];
 
   for (const rule of TAX_EXEMPT_KEYWORDS) {
@@ -175,7 +219,10 @@ function classifySingleClient(client: ClassificationTriageInput): Classification
 
   if (
     matchedSignals.length > 0 &&
-    /fund|yojana|kosh|cit|investment\s*trust/i.test(rawName + " " + holderHint)
+    !/\b(pvt|ltd|limited|company)\b/i.test(rawName) &&
+    /fund|yojana|kosh|cit|unit\s*scheme|investment\s*trust|systematic\s*investment|equity\s*oriented/i.test(
+      rawName + " " + holderHint,
+    )
   ) {
     const isStatutoryFund =
       /sanchaya|nagarik|citizen\s+investment|social\s+security|provident/i.test(rawName);
@@ -197,6 +244,10 @@ function classifySingleClient(client: ClassificationTriageInput): Classification
       rationale: `Detected ${matchedSignals.join(", ")} in holder designation.`,
       matchedSignals,
       requiresHumanJudgment: isStatutoryFund,
+      bucket: isStatutoryFund ? "NEEDS_HUMAN_JUDGMENT" : "READY_TAX_EXEMPT",
+      patternTag: isStatutoryFund
+        ? "Statutory Trust (Verify Exemption)"
+        : "SEBON Mutual Fund Scheme",
     };
   }
 
@@ -216,14 +267,20 @@ function classifySingleClient(client: ClassificationTriageInput): Classification
       rationale: `Matched statutory/sovereign markers: ${publicMatches.join(", ")}.`,
       matchedSignals: publicMatches,
       requiresHumanJudgment: false,
+      bucket: "READY_INSTITUTION",
+      patternTag: "Public / Statutory Legal Body",
     };
   }
 
+  const strongInstMatches = STRONG_CORPORATE_KEYWORDS.filter((k) => k.pattern.test(rawName)).map(
+    (k) => k.label,
+  );
+  const weakInstMatches = WEAK_INSTITUTIONAL_KEYWORDS.filter((k) => k.pattern.test(rawName)).map(
+    (k) => k.label,
+  );
   const isAmbiguousFirm =
-    AMBIGUOUS_CUES.test(rawName) &&
-    !/\b(pvt|ltd|limited|inc|corp|bank|finance|insurance|hydropower|co-?operative|sahakari|company|securities|capital)\b/i.test(
-      rawName,
-    );
+    AMBIGUOUS_CUES.test(rawName) && strongInstMatches.length === 0 && weakInstMatches.length === 0;
+
   if (isAmbiguousFirm) {
     return {
       clientId: client.id,
@@ -239,18 +296,22 @@ function classifySingleClient(client: ClassificationTriageInput): Classification
         "Commercial trade/concern cue detected without explicit Pvt/Ltd incorporation suffix; Checker confirmation required.",
       matchedSignals: ["Proprietorship / Trading Concern cue"],
       requiresHumanJudgment: true,
+      bucket: "NEEDS_HUMAN_JUDGMENT",
+      patternTag: "Trading / Concern / Possible Typo",
     };
   }
 
-  const instMatches = INSTITUTIONAL_KEYWORDS.filter((k) => k.pattern.test(rawName)).map(
-    (k) => k.label,
-  );
   if (
-    instMatches.length > 0 ||
+    strongInstMatches.length > 0 ||
     holderHint.includes("INSTITUTION") ||
     holderHint.includes("COMPANY")
   ) {
-    if (holderHint.includes("INSTITUTION")) instMatches.push("HolderType=INSTITUTION");
+    const signals = [...strongInstMatches];
+    if (holderHint.includes("INSTITUTION")) signals.push("HolderType=INSTITUTION");
+    if (holderHint.includes("COMPANY")) signals.push("HolderType=COMPANY");
+    const hasCorpSuffix = strongInstMatches.some(
+      (s) => s === "Private Limited" || s === "Limited Corporation",
+    );
     return {
       clientId: client.id,
       shareholderName: rawName || "Unnamed Account",
@@ -258,36 +319,84 @@ function classifySingleClient(client: ClassificationTriageInput): Classification
       currentClassification: client.payee_classification || "UNCLASSIFIED",
       suggestedClassification: "COMPANY_INSTITUTION",
       suggestedSegment,
-      confidence: 0.91,
+      confidence: hasCorpSuffix ? 0.96 : 0.92,
       tdsImplication: "15% Resident Corporate / Entity TDS (Confirm PAN registration)",
-      rationale: `Corporate entity markers detected: ${instMatches.join(", ")}.`,
-      matchedSignals: instMatches,
+      rationale: `Corporate entity markers detected: ${signals.join(", ")}.`,
+      matchedSignals: signals,
       requiresHumanJudgment: false,
+      bucket: "READY_INSTITUTION",
+      patternTag: hasCorpSuffix
+        ? "Corporate Suffix (Pvt. Ltd. / Ltd.)"
+        : "Regulated Institutional Entity",
+    };
+  }
+
+  if (weakInstMatches.length > 0) {
+    return {
+      clientId: client.id,
+      shareholderName: rawName || "Unnamed Account",
+      redactedBoid: maskIdentifier(client.boid),
+      currentClassification: client.payee_classification || "UNCLASSIFIED",
+      suggestedClassification: "COMPANY_INSTITUTION",
+      suggestedSegment,
+      confidence: 0.74,
+      tdsImplication: "15% Corporate vs 5% Proprietorship — verify incorporation status / PAN",
+      rationale: `Commercial/enterprise marker (${weakInstMatches.join(", ")}) without Ltd./Pvt. Ltd. suffix.`,
+      matchedSignals: weakInstMatches,
+      requiresHumanJudgment: true,
+      bucket: "NEEDS_HUMAN_JUDGMENT",
+      patternTag: "Commercial Entity Without Ltd/Pvt Ltd",
+    };
+  }
+
+  // Evaluate authoritative human classification on decoded fields
+  const smartRes = smartClassify({
+    full_name: rawName,
+    father_name: decodedFather || null,
+    grandfather_name: decodedGrandfather || null,
+    citizenship_no: client.citizenship_no,
+    pan_or_citizenship: client.pan_or_citizenship,
+    date_of_birth: client.date_of_birth,
+    holder_type: client.holder_type,
+  });
+
+  if (
+    smartRes.payee_classification === "NATURAL_PERSON" &&
+    smartRes.classification_status !== "REVIEW_REQUIRED"
+  ) {
+    const signals = [smartRes.rule_matched];
+    if (client.pan_or_citizenship || client.pan_no || client.citizenship_no) {
+      signals.push("ID / PAN present");
+    }
+    return {
+      clientId: client.id,
+      shareholderName: rawName || "Unnamed Account",
+      redactedBoid: maskIdentifier(client.boid),
+      currentClassification: client.payee_classification || "UNCLASSIFIED",
+      suggestedClassification: "NATURAL_PERSON",
+      suggestedSegment: smartRes.payee_segment ?? suggestedSegment ?? "PUBLIC",
+      confidence: hasHumanLineage ? 0.95 : 0.89,
+      tdsImplication: "5% Resident Natural Person Dividend / 6% Debenture Interest TDS",
+      rationale: hasHumanLineage
+        ? `Human lineage/credentials verified (${smartRes.rule_matched}).`
+        : `High-confidence Nepali individual naming match (${smartRes.rule_matched}).`,
+      matchedSignals: signals,
+      requiresHumanJudgment: false,
+      bucket: "READY_NATURAL_PERSON",
+      patternTag: hasHumanLineage
+        ? "Verified Human Lineage / Credentials"
+        : "Nepali Individual (Name / Surname)",
     };
   }
 
   const tokens = rawName.split(/\s+/).filter(Boolean);
-  const looksLikeHumanName =
-    tokens.length >= 2 && tokens.length <= 5 && !/[0-9/&@#]/.test(rawName) && !isAmbiguousFirm;
-
-  if (looksLikeHumanName) {
-    const signals = ["Standard multi-token person name"];
-    if (client.pan_or_citizenship) signals.push("Citizenship/PAN present");
-    return {
-      clientId: client.id,
-      shareholderName: rawName,
-      redactedBoid: maskIdentifier(client.boid),
-      currentClassification: client.payee_classification || "UNCLASSIFIED",
-      suggestedClassification: "NATURAL_PERSON",
-      suggestedSegment,
-      confidence: 0.84,
-      tdsImplication: "5% Resident Natural Person Cash / Bonus / Interest TDS",
-      rationale:
-        "No corporate, fund, or statutory institution suffixes detected; conforms to individual natural person naming.",
-      matchedSignals: signals,
-      requiresHumanJudgment: false,
-    };
-  }
+  const hasDottedInitials = /^(?:[A-Z]\.){2,}$|^[A-Z]\.[A-Z]\b/.test(rawName);
+  const looksLikePlainMultiWord =
+    tokens.length >= 2 &&
+    tokens.length <= 5 &&
+    tokens.every((t) => t.replace(/[^A-Za-z]/g, "").length >= 2) &&
+    !/[0-9/&@#]/.test(rawName) &&
+    !hasDottedInitials;
 
   return {
     clientId: client.id,
@@ -296,18 +405,25 @@ function classifySingleClient(client: ClassificationTriageInput): Classification
     currentClassification: client.payee_classification || "UNCLASSIFIED",
     suggestedClassification: "NATURAL_PERSON",
     suggestedSegment,
-    confidence: 0.52,
+    confidence: looksLikePlainMultiWord ? 0.72 : 0.52,
     tdsImplication: "Unconfirmed — requires Operator/Checker KYC verification before TDS posting",
-    rationale:
-      "Short, numeric, or ambiguous designation could represent an institutional abbreviation or individual.",
-    matchedSignals: ["Ambiguous naming structure"],
+    rationale: looksLikePlainMultiWord
+      ? "Multi-word name without corporate markers, but lacks Nepali lineage, citizenship, or recognized surname."
+      : "Short, acronym, dotted-initial, or ambiguous designation requires manual KYC verification.",
+    matchedSignals: [
+      looksLikePlainMultiWord ? "Unverified multi-word name" : "Ambiguous / Acronym / Single-word",
+    ],
     requiresHumanJudgment: true,
+    bucket: "NEEDS_HUMAN_JUDGMENT",
+    patternTag: looksLikePlainMultiWord
+      ? "Unverified Name (No Lineage / Surname)"
+      : "Short / Acronym / Ambiguous Entity",
   };
 }
 
 /**
- * Analyze REVIEW_REQUIRED / UNCLASSIFIED client queue and produce HITL classification proposals.
- * Never mutates DB state directly.
+ * Analyze REVIEW_REQUIRED / UNCLASSIFIED client queue and produce HITL classification proposals
+ * grouped into actionable decision buckets. Never mutates DB state directly.
  */
 export function triageClassificationQueue(
   clients: ClassificationTriageInput[],
@@ -319,12 +435,19 @@ export function triageClassificationQueue(
     COMPANY_INSTITUTION: 0,
     TAX_EXEMPT: 0,
   };
+  const byBucket: Record<TriageBucket, number> = {
+    READY_NATURAL_PERSON: 0,
+    READY_INSTITUTION: 0,
+    READY_TAX_EXEMPT: 0,
+    NEEDS_HUMAN_JUDGMENT: 0,
+  };
 
   let highConfidenceCount = 0;
   let needsHumanJudgmentCount = 0;
 
   for (const prop of proposals) {
     bySuggestedClass[prop.suggestedClassification] += 1;
+    byBucket[prop.bucket] += 1;
     if (prop.confidence >= 0.85 && !prop.requiresHumanJudgment) {
       highConfidenceCount += 1;
     }
@@ -338,7 +461,157 @@ export function triageClassificationQueue(
     highConfidenceCount,
     needsHumanJudgmentCount,
     bySuggestedClass,
+    byBucket,
     proposals,
+  };
+}
+
+export interface CategorySummaryItem {
+  tag: string;
+  count: number;
+  selectedCount: number;
+  requiresHumanJudgment: boolean;
+  suggestedClassSummary: PayeeClassification | "MIXED";
+  bucket: TriageBucket;
+  clientIds: string[];
+}
+
+/**
+ * Group queue accounts by deterministic `patternTag`, tracking total and
+ * currently-selected counts so category dropdowns can render risk-grouped batch selectors.
+ */
+export function buildCategorySummaries(
+  clients: { id: string }[],
+  proposalByClientId: Map<string, ClassificationTriageProposal>,
+  selectedClientIds: Set<string>,
+): CategorySummaryItem[] {
+  const groups = new Map<
+    string,
+    {
+      clientIds: string[];
+      selectedCount: number;
+      requiresHumanJudgment: boolean;
+      classes: Set<PayeeClassification>;
+      bucket: TriageBucket;
+    }
+  >();
+
+  for (const client of clients) {
+    const prop = proposalByClientId.get(client.id);
+    const tag = prop?.patternTag ?? "Unclassified";
+    let entry = groups.get(tag);
+    if (!entry) {
+      entry = {
+        clientIds: [],
+        selectedCount: 0,
+        requiresHumanJudgment: Boolean(prop?.requiresHumanJudgment ?? true),
+        classes: new Set<PayeeClassification>(),
+        bucket: prop?.bucket ?? "NEEDS_HUMAN_JUDGMENT",
+      };
+      groups.set(tag, entry);
+    }
+
+    entry.clientIds.push(client.id);
+    if (selectedClientIds.has(client.id)) {
+      entry.selectedCount += 1;
+    }
+    if (prop?.requiresHumanJudgment) {
+      entry.requiresHumanJudgment = true;
+    }
+    if (prop?.suggestedClassification) {
+      entry.classes.add(prop.suggestedClassification);
+    }
+  }
+
+  return Array.from(groups.entries())
+    .map(([tag, g]) => ({
+      tag,
+      count: g.clientIds.length,
+      selectedCount: g.selectedCount,
+      requiresHumanJudgment: g.requiresHumanJudgment,
+      suggestedClassSummary:
+        g.classes.size === 1
+          ? (Array.from(g.classes)[0] as PayeeClassification)
+          : ("MIXED" as const),
+      bucket: g.bucket,
+      clientIds: g.clientIds,
+    }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+/**
+ * Detect regulatory/tax-rate conflicts before committing a uniform bulk classification.
+ */
+export function detectBulkClassificationConflicts(
+  proposals: ClassificationTriageProposal[],
+  targetClassification: PayeeClassification,
+): BulkConflictReport {
+  const conflicts: BulkConflictReport["sampleRows"] = [];
+  let conflictCount = 0;
+
+  for (const prop of proposals) {
+    if (
+      targetClassification === "NATURAL_PERSON" &&
+      (prop.suggestedClassification === "COMPANY_INSTITUTION" ||
+        prop.suggestedClassification === "TAX_EXEMPT" ||
+        prop.suggestedClassification === "PUBLIC_LEGAL_PERSON")
+    ) {
+      conflictCount++;
+      if (conflicts.length < 8) {
+        conflicts.push({
+          clientId: prop.clientId,
+          name: prop.shareholderName,
+          reason: `Matched ${prop.matchedSignals.join(", ") || prop.suggestedClassification} — assigning 5% Natural Person risks TDS under-withholding.`,
+        });
+      }
+    } else if (
+      targetClassification === "TAX_EXEMPT" &&
+      prop.suggestedClassification !== "TAX_EXEMPT" &&
+      prop.bucket !== "READY_TAX_EXEMPT"
+    ) {
+      conflictCount++;
+      if (conflicts.length < 8) {
+        conflicts.push({
+          clientId: prop.clientId,
+          name: prop.shareholderName,
+          reason: `Not a recognized SEBON mutual fund/exempt trust (${prop.patternTag}) — assigning 0% Tax Exempt requires exemption proof.`,
+        });
+      }
+    } else if (
+      (targetClassification === "COMPANY_INSTITUTION" ||
+        targetClassification === "PUBLIC_LEGAL_PERSON") &&
+      (prop.bucket === "READY_NATURAL_PERSON" || prop.bucket === "READY_TAX_EXEMPT")
+    ) {
+      conflictCount++;
+      if (conflicts.length < 8) {
+        conflicts.push({
+          clientId: prop.clientId,
+          name: prop.shareholderName,
+          reason: `Detected as ${prop.bucket === "READY_TAX_EXEMPT" ? "Tax-Exempt Fund" : "Individual Person"} (${prop.matchedSignals.join(", ")}) — assigning 15% Corporate may over-withhold tax.`,
+        });
+      }
+    }
+  }
+
+  if (conflictCount === 0) {
+    return {
+      hasConflict: false,
+      conflictCount: 0,
+      severity: "none",
+      summary: "No classification conflicts detected across selected shareholders.",
+      sampleRows: [],
+    };
+  }
+
+  const isCritical =
+    targetClassification === "TAX_EXEMPT" || targetClassification === "NATURAL_PERSON";
+
+  return {
+    hasConflict: true,
+    conflictCount,
+    severity: isCritical ? "critical" : "warning",
+    summary: `${conflictCount} selected account(s) have rule signals conflicting with ${targetClassification}. Verify carefully before overriding.`,
+    sampleRows: conflicts,
   };
 }
 

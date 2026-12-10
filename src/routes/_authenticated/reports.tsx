@@ -18,6 +18,7 @@ import { SummaryReportService } from "@/lib/services/summary-report.service";
 import { ReportService, type ReportFilters } from "@/lib/services/report.service";
 import { ExcelExporter } from "@/lib/excel-exporter";
 import { PdfGenerator } from "@/lib/pdf-generator";
+import { formatNepaliDisplayText, isNepaliTextColumn } from "@/lib/nepali-display";
 import { DeclarationSummaryCard } from "@/components/declarations/declaration-summary-card";
 import { AgmDividendSummaryReportService } from "@/lib/services/dividend-summary-report.service";
 import { DebentureSummaryReportService } from "@/lib/services/debenture-summary-report.service";
@@ -289,7 +290,10 @@ function ReportsRoute() {
   const exportReport = async (
     id: ReportId,
     kind: "xlsx" | "pdf",
-    options?: { companyId?: string; search?: string },
+    options?: {
+      companyId?: string;
+      search?: string;
+    },
   ) => {
     const targetCompanyId = options?.companyId !== undefined ? options.companyId : companyId;
     const targetSearch = options?.search;
@@ -376,8 +380,19 @@ function ReportsRoute() {
           toast.info("No records found to export.");
           return;
         }
+        const exportRows = result.rows.map((row) => {
+          const formattedRow: Record<string, unknown> = {
+            ...(row as Record<string, unknown>),
+          };
+          for (const key of Object.keys(formattedRow)) {
+            if (typeof formattedRow[key] === "string" && isNepaliTextColumn(key)) {
+              formattedRow[key] = formatNepaliDisplayText(formattedRow[key]);
+            }
+          }
+          return formattedRow;
+        });
         ExcelExporter.exportToExcel(
-          result.rows as any[],
+          exportRows as any[],
           `${targetCompanyName.replace(/[^a-zA-Z0-9]/g, "_")}_${title.replace(/[^a-zA-Z0-9]/g, "_")}`,
         );
         const { data: authRes } = await supabase.auth.getUser();
