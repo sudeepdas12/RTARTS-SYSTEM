@@ -2510,6 +2510,141 @@ describe("Real Sample Files & Database-Backed Reconciliation Invariants", () => 
         await db.from("mutual_fund_payables").delete().eq("id", misPayable!.id);
         await db.from("clients").delete().eq("id", misClient!.id);
       });
+
+      it("preserves back-dated bank payment_date, settles 0.01 NPR rounding diffs as Paid, and locks pre-calculated 0.00 tax via is_tax_manual", async () => {
+        const bdTag = `BD_${Date.now()}`;
+        const { data: bdClient, error: bdClientErr } = await db
+          .from("clients")
+          .insert({
+            client_code: `BD_${bdTag.slice(-6)}`,
+            full_name: `Backdated Investor ${bdTag}`,
+            boid: `130199000${bdTag.slice(-7)}`,
+            payee_classification: "NATURAL_PERSON",
+            classification_status: "CONFIRMED",
+          })
+          .select("id")
+          .single();
+        expect(bdClientErr).toBeNull();
+
+        // 1. Pre-calculated 0.00 tax row with is_tax_manual=true must NOT be recalculated to 5% by DB triggers
+        const { data: preCalcZeroTax, error: preCalcErr } = await db
+          .from("dividend_payables")
+          .insert({
+            company_id: testCompanyId,
+            client_id: bdClient!.id,
+            fiscal_year: "2078/79",
+            shares_held: 100,
+            gross_dividend: 1000.0,
+            tax_amount: 0.0,
+            net_payable: 1000.0,
+            tds_rate: 0.05,
+            is_tax_manual: true,
+            payment_status: "Paid",
+            paid_amount: 1000.0,
+            remaining_amount: 0.0,
+            payment_date: "2022-11-15",
+            payment_reference: `HIST-CHQ-${bdTag.slice(-6)}`,
+          })
+          .select(
+            "id, gross_dividend, tax_amount, net_payable, payment_status, payment_date, payment_reference",
+          )
+          .single();
+        expect(preCalcErr).toBeNull();
+        expect(Number(preCalcZeroTax!.tax_amount)).toBe(0);
+        expect(Number(preCalcZeroTax!.net_payable)).toBe(1000);
+        expect(preCalcZeroTax!.payment_status).toBe("Paid");
+        expect(preCalcZeroTax!.payment_date).toBe("2022-11-15");
+        expect(preCalcZeroTax!.payment_reference).toBe(`HIST-CHQ-${bdTag.slice(-6)}`);
+
+        // 2. Back-dated reconciliation with 0.01 NPR ConnectIPS rounding diff must settle as Paid with 2024-08-15 payment_date
+        const { data: bdInterest, error: bdIntErr } = await db
+          .from("interest_payables")
+          .insert({
+            company_id: testCompanyId,
+            client_id: bdClient!.id,
+            fiscal_year: "2080/81",
+            shares_held: 25,
+            kitta: 25,
+            days_count: 183,
+            gross_interest: 1065.41,
+            tax_amount: 63.92,
+            net_payable: 1001.49,
+            is_tax_manual: true,
+            payment_status: "Pending",
+            paid_amount: 0.0,
+            remaining_amount: 1001.49,
+          })
+          .select("id")
+          .single();
+        expect(bdIntErr).toBeNull();
+
+        const { data: bdApplyRes, error: bdApplyErr } = await db.rpc(
+          "apply_and_record_reconciliation_batch",
+          {
+            p_run_info: {
+              company_id: testCompanyId,
+              fiscal_year: "2080/81",
+              source_type: "bank_statement",
+              file_name: `backdated_${bdTag}.xls`,
+              file_hash_sha256: `hash_bd_${bdTag}`,
+              idempotency_key: `key_bd_${bdTag}`,
+              row_count: 1,
+              total_amount: 1001.48,
+              chunk_index: 0,
+              total_chunks: 1,
+              is_final_chunk: true,
+            },
+            p_items: [
+              {
+                payable_id: bdInterest!.id,
+                client_id: bdClient!.id,
+                target_table: "interest_payables",
+                payable_type: "interest",
+                result: "MATCHED",
+                actual_amount: 1001.48,
+                expected_amount: 1001.49,
+                difference: -0.01,
+                payment_date: "2024-08-15",
+                payment_reference: `BD-REF-${bdTag.slice(-6)}`,
+                instruction_id: `BD-INS-${bdTag.slice(-6)}`,
+                source_reference: `SRC-BD-${bdTag}`,
+              },
+            ],
+            p_batch_info: null,
+          },
+        );
+        expect(bdApplyErr).toBeNull();
+        expect(bdApplyRes.success).toBe(true);
+        expect(bdApplyRes.payables_updated).toBe(1);
+
+        const { data: settledInt } = await db
+          .from("interest_payables")
+          .select("payment_status, paid_amount, remaining_amount, payment_date")
+          .eq("id", bdInterest!.id)
+          .single();
+        expect(settledInt!.payment_status).toBe("Paid");
+        expect(Number(settledInt!.paid_amount)).toBe(1001.48);
+        expect(Number(settledInt!.remaining_amount)).toBe(0);
+        expect(settledInt!.payment_date).toBe("2024-08-15");
+
+        const { data: settledPay } = await db
+          .from("payments")
+          .select("status, paid_amount, payment_date")
+          .eq("payable_id", bdInterest!.id)
+          .single();
+        expect(settledPay!.status).toBe("Paid");
+        expect(Number(settledPay!.paid_amount)).toBe(1001.48);
+        expect(settledPay!.payment_date).toBe("2024-08-15");
+
+        // Clean up
+        await db.from("reconciliation_exceptions").delete().eq("run_id", bdApplyRes.run_id);
+        await db.from("reconciliation_results").delete().eq("run_id", bdApplyRes.run_id);
+        await db.from("reconciliation_runs").delete().eq("id", bdApplyRes.run_id);
+        await db.from("payments").delete().eq("payable_id", bdInterest!.id);
+        await db.from("interest_payables").delete().eq("id", bdInterest!.id);
+        await db.from("dividend_payables").delete().eq("id", preCalcZeroTax!.id);
+        await db.from("clients").delete().eq("id", bdClient!.id);
+      });
     },
   );
 });

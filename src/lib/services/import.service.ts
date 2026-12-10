@@ -1588,6 +1588,69 @@ export const ImportService = {
       const normalizedStatus = status.toUpperCase();
       const isPreSettled = normalizedStatus === "SUCCESS" || normalizedStatus === "PAID";
 
+      const parseImportDate = (rawVal: unknown): string | null => {
+        if (!rawVal) return null;
+        const cleanDate = String(rawVal).trim();
+        if (!cleanDate) return null;
+        if (/^\d{5}$/.test(cleanDate)) {
+          const serial = Number(cleanDate);
+          if (serial >= 20000 && serial <= 70000) {
+            const excelEpoch = new Date(Date.UTC(1899, 11, 30));
+            const d = new Date(excelEpoch.getTime() + serial * 86400000);
+            return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+          }
+          return null;
+        }
+        if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(cleanDate)) {
+          const parts = cleanDate.split(/[-/]/);
+          return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
+        }
+        if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}$/.test(cleanDate)) {
+          const parts = cleanDate.split(/[-/]/);
+          return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
+        }
+        const parsed = new Date(cleanDate);
+        if (!isNaN(parsed.getTime())) {
+          return parsed.toISOString().split("T")[0];
+        }
+        return null;
+      };
+
+      const rawPaymentDate = extractRowField(row, [
+        "payment_date",
+        "paymentDate",
+        "PAYMENT DATE",
+        "PAYMENT_DATE",
+        "SETTLEMENT DATE",
+        "SETTLEMENT_DATE",
+        "PAID DATE",
+        "PAID_DATE",
+        "VALUE DATE",
+        "VALUE_DATE",
+        "TXN DATE",
+        "TXN_DATE",
+      ]);
+      const parsedPaymentDate = parseImportDate(rawPaymentDate);
+
+      const rawPaymentRef = extractRowField(row, [
+        "payment_reference",
+        "paymentReference",
+        "PAYMENT REF",
+        "PAYMENT_REF",
+        "PAYMENT REFERENCE",
+        "PAYMENT_REFERENCE",
+        "CHEQUE NO",
+        "CHEQUE_NO",
+        "VOUCHER NO",
+        "VOUCHER_NO",
+        "REF NO",
+        "REF_NO",
+        "REFERENCE",
+        "TRANSACTION ID",
+        "INSTRUCTION ID",
+      ]);
+      const parsedPaymentRef = rawPaymentRef ? String(rawPaymentRef).trim() : null;
+
       const rawDueDate = extractRowField(row, [
         "due_date",
         "dueDate",
@@ -1603,28 +1666,7 @@ export const ImportService = {
       ]);
       let dueDate: string = new Date().toISOString().split("T")[0];
       if (rawDueDate) {
-        let parsedDateStr = "";
-        const cleanDate = rawDueDate.trim();
-        if (/^\d{5}$/.test(cleanDate)) {
-          const serial = Number(cleanDate);
-          if (serial >= 20000 && serial <= 70000) {
-            const excelEpoch = new Date(Date.UTC(1899, 11, 30));
-            const d = new Date(excelEpoch.getTime() + serial * 86400000);
-            parsedDateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-          }
-        } else if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(cleanDate)) {
-          const parts = cleanDate.split(/[-/]/);
-          parsedDateStr = `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
-        } else if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}$/.test(cleanDate)) {
-          const parts = cleanDate.split(/[-/]/);
-          parsedDateStr = `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
-        } else {
-          const parsed = new Date(cleanDate);
-          if (!isNaN(parsed.getTime())) {
-            parsedDateStr = parsed.toISOString().split("T")[0];
-          }
-        }
-
+        const parsedDateStr = parseImportDate(rawDueDate);
         if (parsedDateStr) {
           dueDate = parsedDateStr;
         } else {
@@ -1773,7 +1815,7 @@ export const ImportService = {
           after_bonus_kitta: rowAfterBonusKitta || null,
           bonus_tax: rowBonusTax || null,
           bonus_tax_mode: bonusTaxMode,
-          is_tax_manual: Boolean(options?.isPreCalculated && rawTax > 0),
+          is_tax_manual: Boolean(options?.isPreCalculated && (rawGross > 0 || rawNet > 0)),
           bank_name: bankName || null,
           bank_account_no: bankAccountNo || null,
           bank_branch: bankBranch || null,
@@ -1782,6 +1824,8 @@ export const ImportService = {
           payment_status: isPreSettled ? "Paid" : "Pending",
           paid_amount: isPreSettled ? resolvedNetPayable : 0,
           remaining_amount: isPreSettled ? 0 : resolvedNetPayable,
+          payment_date: isPreSettled ? parsedPaymentDate : null,
+          payment_reference: isPreSettled ? parsedPaymentRef : null,
           payee_classification: payableClassification(investorCategory),
           payee_segment: payableSegment(investorCategory),
           classification_status:
@@ -1854,7 +1898,7 @@ export const ImportService = {
           tax_amount: totals.taxAmount,
           net_payable: totals.netPayable,
           tds_rate: totals.taxRate,
-          is_tax_manual: Boolean(options?.isPreCalculated && rawTax > 0),
+          is_tax_manual: Boolean(options?.isPreCalculated && (rawGross > 0 || rawNet > 0)),
           due_date: dueDate,
           fiscal_year: options?.fiscalYear ?? null,
           bank_name: bankName || null,
@@ -1866,6 +1910,8 @@ export const ImportService = {
           payment_status: isPreSettled ? "Paid" : "Pending",
           paid_amount: isPreSettled ? totals.netPayable : 0,
           remaining_amount: isPreSettled ? 0 : totals.netPayable,
+          payment_date: isPreSettled ? parsedPaymentDate : null,
+          payment_reference: isPreSettled ? parsedPaymentRef : null,
           payee_classification: payableClassification(investorCategory),
           payee_segment: payableSegment(investorCategory),
           classification_status:

@@ -14,6 +14,7 @@ import { isIdentifierColumn } from "@/components/upload/import-preview";
 import { PaymentService } from "./services/payment.service";
 import { IpfService } from "./services/ipf.service";
 import { ReconciliationEngine } from "./reconciliation-engine";
+import { buildReconciliationResultsPayload } from "@/components/reconciliation/reconciliation-exports";
 import { vi } from "vitest";
 
 function makeXlsxBuffer(sheets: Record<string, any[][]>): ArrayBuffer {
@@ -598,5 +599,62 @@ describe("Stage 2: Real-World Parser, Classifier & Reconciliation Regressions", 
     const preFyMatch = report.matches.find((m) => m.instructionId === "IPS-OLD-0002");
     expect(preFyMatch?.status).not.toBe("Matched");
     expect(preFyMatch?.payableId ?? null).toBeNull();
+  });
+
+  it("P15: forwards back-dated bank transactionDate as payment_date in buildReconciliationResultsPayload", () => {
+    const payload = buildReconciliationResultsPayload(
+      {
+        fileType: "bank_statement",
+        sourceType: "bank_statement",
+        fileName: "IPS_2024_BACKDATED.xls",
+        categories: [],
+        matches: [
+          {
+            id: "m-backdated-1",
+            boid: "1301010000001001",
+            shareholderName: "HARI BAHADUR THAPA",
+            category: "ConnectIPS (ACSC)",
+            kitta: 100,
+            excelAmount: 1001.48,
+            systemAmount: 1001.49,
+            difference: -0.01,
+            status: "Matched",
+            clientId: "11111111-1111-4111-8111-111111111111",
+            companyId: "22222222-2222-4222-8222-222222222222",
+            payableType: "interest",
+            payableId: "33333333-3333-4333-8333-333333333333",
+            fiscalYear: "2080/81",
+            transactionDate: "2024-08-15",
+            instructionId: "IPS-HIST-001",
+          },
+        ],
+        grandTotal: {
+          totalRecords: 1,
+          totalKitta: 100,
+          totalGrossAmount: 1001.48,
+          totalTaxAmount: 0,
+          totalNetPayable: 1001.48,
+          matchedRecords: 1,
+          discrepancyCount: 0,
+          pledgedCount: 0,
+          rejectedCount: 0,
+        },
+        summary: {
+          matchedFromPayable: 1,
+          matchedFromPayment: 0,
+          matchedFromBank: 0,
+          partialMatches: 0,
+          missingInSystem: 0,
+          unmatchedBankTransactions: 0,
+        },
+      },
+      undefined,
+      "22222222-2222-4222-8222-222222222222",
+      "interest",
+    );
+
+    expect(payload).toHaveLength(1);
+    expect(payload[0].payment_date).toBe("2024-08-15");
+    expect(payload[0].transaction_date).toBe("2024-08-15");
   });
 });

@@ -50,8 +50,15 @@ export function buildReconciliationResultsPayload(
       : "";
     const contextPrefix = [fileNamePrefix, lotPrefix, holderPrefix].filter(Boolean).join(" | ");
 
+    const normalizedTxnDate =
+      match.transactionDate && /^\d{4}-\d{2}-\d{2}/.test(String(match.transactionDate).trim())
+        ? String(match.transactionDate).trim().slice(0, 10)
+        : null;
+
     return {
       reconciliation_date: today,
+      transaction_date: normalizedTxnDate,
+      payment_date: normalizedTxnDate,
       source_a_type: isBankStatement ? "bank_statement" : "excel",
       source_a_id: null,
       source_b_type: sourceBType,

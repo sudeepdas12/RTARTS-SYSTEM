@@ -1014,6 +1014,11 @@ export const ReconciliationService = {
         rule_version: (r as any).rule_version || (r as any).ruleVersion || "2.0.0",
         bank_name: (r as any).bank_name || r.client?.bank_name || null,
         bank_account_no: (r as any).bank_account_no || r.client?.bank_account_no || null,
+        payment_date:
+          (r as any).payment_date ||
+          (r as any).transaction_date ||
+          (r as any).transactionDate ||
+          null,
         payment_reference: `RECON-${r.id ? String(r.id).slice(0, 8) : "AUTO"}`,
         connectips_ref: (r as any).connectips_ref || (r as any).instruction_id || null,
         source_reference:
