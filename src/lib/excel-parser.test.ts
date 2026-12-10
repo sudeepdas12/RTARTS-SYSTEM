@@ -121,4 +121,38 @@ describe("ExcelParser Resilience and Memory Protection", () => {
     expect(remarksVal).toBeDefined();
     expect(remarksVal.length).toBe(1000);
   });
+
+  it("prioritizes pro-rata INTEREST-Pumori over annualized INT. @ 7% and maps RBB allotment headers", () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      [
+        "S.N",
+        "BOID",
+        "Applicant Name",
+        "Final Allotte",
+        "INT. @ 7%",
+        "INTEREST-Pumori",
+        "TAX @15%",
+        "NET INTEREST PAYABLE",
+      ],
+      [
+        1,
+        "1301500000241033",
+        "Crest Micro Life Insurance Ltd",
+        4835,
+        338450,
+        68617.26,
+        10292.59,
+        58324.67,
+      ],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Private Company");
+
+    const result = ExcelParser.parseWorkbook(wb, "7% RBB Debenture 2088-Reconciliation.xlsx");
+    expect(result.sheets[0].mapping["INTEREST-Pumori"]).toBe("cash_dividend");
+    expect(result.sheets[0].mapping["Final Allotte"]).toBe("shares_held");
+    expect(result.grandTotals.totalKitta).toBe(4835);
+    expect(result.grandTotals.totalAmount).toBeCloseTo(68617.26, 2);
+    expect(result.grandTotals.totalNet).toBeCloseTo(58324.67, 2);
+  });
 });

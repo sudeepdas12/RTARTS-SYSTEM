@@ -208,6 +208,8 @@ export interface StatementMetadata {
   currency?: string;
   totalDebit?: number;
   totalCredit?: number;
+  ledgerDebit?: number;
+  ledgerCredit?: number;
   calculatedClosingBalance?: number;
   balanceDifference?: number;
   isBalanced?: boolean;
@@ -898,6 +900,8 @@ export const BankParser = {
       currency: detectedCurrency,
       totalDebit,
       totalCredit,
+      ledgerDebit: effectiveLedgerDebit,
+      ledgerCredit: effectiveLedgerCredit,
       calculatedClosingBalance,
       balanceDifference,
       isBalanced,
@@ -1671,6 +1675,8 @@ export const BankParser = {
       currency: detectedCurrency,
       totalDebit,
       totalCredit,
+      ledgerDebit: effectiveLedgerDebit,
+      ledgerCredit: effectiveLedgerCredit,
       calculatedClosingBalance,
       balanceDifference,
       isBalanced,
@@ -1837,23 +1843,41 @@ export const BankParser = {
       }
     }
 
-    const primaryStatus = fileStatuses.find((s) => s.status === "parsed" && s.metadata);
-    const closingStatus = [...fileStatuses]
-      .reverse()
-      .find((s) => s.status === "parsed" && s.metadata);
+    const parsedWithMeta = fileStatuses.filter((s) => s.status === "parsed" && s.metadata);
+    const primaryStatus = parsedWithMeta[0];
+    const closingStatus = parsedWithMeta[parsedWithMeta.length - 1];
     const allDebits = allTransactions.reduce((sum, t) => sum + (t.debit || 0), 0);
     const allCredits = allTransactions.reduce((sum, t) => sum + (t.credit || 0), 0);
+    const allLedgerDebits = parsedWithMeta.reduce(
+      (sum, s) => sum + (s.metadata?.ledgerDebit ?? s.metadata?.totalDebit ?? 0),
+      0,
+    );
+    const allLedgerCredits = parsedWithMeta.reduce(
+      (sum, s) => sum + (s.metadata?.ledgerCredit ?? s.metadata?.totalCredit ?? 0),
+      0,
+    );
+    const hasLedgerTotals = parsedWithMeta.some(
+      (s) => s.metadata?.ledgerDebit !== undefined || s.metadata?.ledgerCredit !== undefined,
+    );
     const initialOpening = primaryStatus?.metadata?.openingBalance;
     const finalClosing =
       closingStatus?.metadata?.closingBalance ?? primaryStatus?.metadata?.closingBalance;
     const calculatedClosingBalance =
-      initialOpening !== undefined ? initialOpening + allCredits - allDebits : undefined;
+      parsedWithMeta.length === 1 && primaryStatus?.metadata?.calculatedClosingBalance !== undefined
+        ? primaryStatus.metadata.calculatedClosingBalance
+        : initialOpening !== undefined
+          ? initialOpening +
+            (hasLedgerTotals ? allLedgerCredits : allCredits) -
+            (hasLedgerTotals ? allLedgerDebits : allDebits)
+          : undefined;
 
     const statementMetadata: StatementMetadata | undefined = primaryStatus?.metadata
       ? {
           ...primaryStatus.metadata,
           totalDebit: allDebits,
           totalCredit: allCredits,
+          ledgerDebit: hasLedgerTotals ? allLedgerDebits : undefined,
+          ledgerCredit: hasLedgerTotals ? allLedgerCredits : undefined,
           calculatedClosingBalance,
           balanceDifference:
             finalClosing !== undefined && calculatedClosingBalance !== undefined

@@ -1363,11 +1363,20 @@ export const ReconciliationEngine = {
     ): boolean => {
       if (!txnDate || !fy) return true;
       const dStr = String(txnDate).slice(0, 10);
-      // In Nepal, fiscal years start in mid-July (Shrawan):
-      // FY 2082/83 debenture interest payments occurred in calendar year 2026 (Jan 2026 for Poush, July 2026 for Asar)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return true;
+      // In Nepal, fiscal year YYYY/(YY+1) starts in mid-July (Shrawan 1 of YYYY - 57 AD).
+      // AGM dividends, Asar-end debenture interest, and unclaimed payouts (legally claimable
+      // up to 5 years before SEBON IPF transfer) legitimately settle AFTER the fiscal year ends.
+      // Only reject bank transactions dated before the fiscal year could plausibly accrue payouts.
       if (fy === "2082/83" && dStr < "2026-01-01") return false;
-      if (fy === "2081/82" && (dStr < "2024-07-01" || dStr > "2025-07-15")) return false;
-      if (fy === "2080/81" && (dStr < "2023-07-01" || dStr > "2024-07-15")) return false;
+      const fyMatch = String(fy).match(/^(\d{4})\s*[-/]/);
+      if (fyMatch) {
+        const bsStartYear = parseInt(fyMatch[1], 10);
+        if (bsStartYear >= 2050 && bsStartYear <= 2150) {
+          const adStartYear = bsStartYear - 57;
+          if (dStr < `${adStartYear}-07-01`) return false;
+        }
+      }
       return true;
     };
 

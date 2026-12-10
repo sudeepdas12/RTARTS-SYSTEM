@@ -328,4 +328,26 @@ describe("BankParser Comprehensive Unit Tests", () => {
     expect(parsedLate[0].status).toBe("ACSC");
     expect(parsedLate[0].endToEndId).toBe("82-83_DIV_RMF1");
   });
+
+  it("keeps statementMetadata balanced when NRB circular sweeps are excluded from payout transactions", async () => {
+    const csv = [
+      "Bank: RBB",
+      "Opening Balance: 3000.00",
+      "Closing Balance: 1955928.80",
+      "Date,Description,Debit,Credit,Balance",
+      "2026-08-13,: 1700100000019006 NRB CIRCULAR,0,1952928.80,1955928.80",
+      "2026-08-12,: 1700100000019006 NRB CIRCULAR,1952928.80,0,3000.00",
+      "2026-08-12,: 1700100000019006 NRB CIRCULAR,0,1952928.80,1955928.80",
+      "2026-08-10,DIVIDEND PAYOUT,1000.00,0,1954928.80",
+      "2026-08-10,FUNDING CREDIT,0,1000.00,1955928.80",
+    ].join("\n");
+
+    const file = createMockFile(csv, "rbb_statement_with_sweeps.csv");
+    const provenance = await BankParser.parseMultipleFilesWithProvenance([file]);
+
+    expect(provenance.transactions).toHaveLength(2);
+    expect(provenance.statementMetadata?.isBalanced).toBe(true);
+    expect(provenance.statementMetadata?.balanceDifference).toBe(0);
+    expect(provenance.statementMetadata?.calculatedClosingBalance).toBeCloseTo(1955928.8, 2);
+  });
 });

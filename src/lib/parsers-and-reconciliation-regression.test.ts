@@ -13,6 +13,7 @@ import { ConnectIPSService } from "./services/connectips.service";
 import { isIdentifierColumn } from "@/components/upload/import-preview";
 import { PaymentService } from "./services/payment.service";
 import { IpfService } from "./services/ipf.service";
+import { ReconciliationEngine } from "./reconciliation-engine";
 import { vi } from "vitest";
 
 function makeXlsxBuffer(sheets: Record<string, any[][]>): ArrayBuffer {
@@ -462,5 +463,140 @@ describe("Stage 2: Real-World Parser, Classifier & Reconciliation Regressions", 
     expect(dryRunExempt.computedNet).toBe(2000000);
 
     invokeSpy.mockRestore();
+  });
+
+  it("P14: matches post-fiscal-year ConnectIPS payouts (e.g. July 2026 for FY 2081/82 Asar-end debenture interest) and still blocks pre-FY dates", async () => {
+    const makeMockDb = (interestRows: any[]) => {
+      const makeChain = (rows: any[]) => {
+        let rangeFrom = 0;
+        const chain: any = {
+          select: () => chain,
+          in: () => chain,
+          eq: () => chain,
+          or: () => chain,
+          neq: () => chain,
+          gte: () => chain,
+          lte: () => chain,
+          order: () => chain,
+          range: (from: number) => {
+            rangeFrom = from;
+            return chain;
+          },
+          limit: () => chain,
+          then: (resolve: any, reject?: any) =>
+            Promise.resolve({ data: rangeFrom === 0 ? rows : [], error: null }).then(
+              resolve,
+              reject,
+            ),
+        };
+        return chain;
+      };
+      return {
+        from: (table: string) => {
+          if (table === "interest_payables") return makeChain(interestRows);
+          if (table === "companies") {
+            return makeChain([
+              {
+                id: "comp-rbb85",
+                company_type: "Debenture",
+                company_code: "RBB85",
+                company_name: "8.5% RBB Debenture 2083",
+              },
+            ]);
+          }
+          return makeChain([]);
+        },
+      };
+    };
+
+    const interestRows = [
+      {
+        id: "int-1",
+        company_id: "comp-rbb85",
+        client_id: "cli-1",
+        net_payable: 1402.08,
+        gross_interest: 1491.57,
+        days_count: 183,
+        payment_status: "Pending",
+        fiscal_year: "2081/82",
+        bank_name: "Rastriya Banijya Bank",
+        bank_account_no: "1010100001234567",
+        paid_amount: 0,
+        remaining_amount: 1402.08,
+        clients: {
+          id: "cli-1",
+          boid: "1301010000001001",
+          full_name: "HARI BAHADUR THAPA",
+          bank_name: "Rastriya Banijya Bank",
+          bank_account_no: "1010100001234567",
+        },
+      },
+      {
+        id: "int-2",
+        company_id: "comp-rbb85",
+        client_id: "cli-2",
+        net_payable: 10000.0,
+        gross_interest: 10638.3,
+        days_count: 183,
+        payment_status: "Pending",
+        fiscal_year: "2081/82",
+        bank_name: "Rastriya Banijya Bank",
+        bank_account_no: "1010100009999999",
+        paid_amount: 0,
+        remaining_amount: 10000.0,
+        clients: {
+          id: "cli-2",
+          boid: "1301010000002002",
+          full_name: "SITA DEVI SHRESTHA",
+          bank_name: "Rastriya Banijya Bank",
+          bank_account_no: "1010100009999999",
+        },
+      },
+    ];
+
+    const report = await ReconciliationEngine.analyzeBankStatement(
+      [
+        {
+          id: "txn-post-fy-2026",
+          date: "2026-07-20",
+          description: "8.5% RBB DEBENTURE 2083 INTEREST ASAR 2083",
+          debit: 1402.09, // +0.01 NPR bank rounding diff vs 1402.08
+          credit: 0,
+          balance: 0,
+          beneficiaryName: "HARI BAHADUR THAPA",
+          accountNo: "1010100001234567",
+          status: "ACSC",
+          category: "PAYOUT_DEBIT",
+          instructionId: "IPS-LOT2-0001",
+        },
+        {
+          id: "txn-before-fy-2024",
+          date: "2024-05-01", // BEFORE FY 2081/82 started (2024-07-01) — must NOT match
+          description: "HISTORICAL PAYOUT",
+          debit: 10000.0,
+          credit: 0,
+          balance: 0,
+          beneficiaryName: "SITA DEVI SHRESTHA",
+          accountNo: "1010100009999999",
+          status: "ACSC",
+          category: "PAYOUT_DEBIT",
+          instructionId: "IPS-OLD-0002",
+        },
+      ],
+      {
+        companyId: "comp-rbb85",
+        fileName: "IPS REPORT LOT 2 PUBLIC.xls",
+        client: makeMockDb(interestRows),
+      },
+    );
+
+    const postFyMatch = report.matches.find((m) => m.instructionId === "IPS-LOT2-0001");
+    expect(postFyMatch?.status).toBe("Matched");
+    expect(postFyMatch?.payableId).toBe("int-1");
+    expect(postFyMatch?.matchMethod).toBe("bank_account_and_amount");
+
+    const preFyMatch = report.matches.find((m) => m.instructionId === "IPS-OLD-0002");
+    expect(preFyMatch?.status).not.toBe("Matched");
+    expect(preFyMatch?.payableId ?? null).toBeNull();
   });
 });

@@ -2048,64 +2048,64 @@ function InterestPage() {
         </Card>
 
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
-          <CardContent className="p-4 flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider truncate">
                 Gross Interest Pool
               </div>
-              <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 tabular-nums break-words">
-                NPR {fmt(totals.gross)}
-              </div>
-              <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                Gross pre-tax coupon entitlement
+              <div className="h-8 w-8 rounded-full bg-blue-500/10 flex items-center justify-center text-blue-600 shrink-0">
+                <Coins className="h-4 w-4" />
               </div>
             </div>
-            <div className="h-10 w-10 rounded-full bg-blue-500/10 flex items-center justify-center text-blue-600 shrink-0">
-              <Coins className="h-5 w-5" />
+            <div className="text-base xl:text-lg font-bold font-mono tracking-tight mt-1 tabular-nums whitespace-nowrap">
+              NPR {fmt(totals.gross)}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+              Gross pre-tax coupon entitlement
             </div>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
-          <CardContent className="p-4 flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider truncate">
                 TDS Tax Withheld
               </div>
-              <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 text-rose-600 dark:text-rose-400 tabular-nums break-words">
-                NPR {fmt(totals.tax)}
-              </div>
-              <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                Statutory coupon tax withholding
+              <div className="h-8 w-8 rounded-full bg-rose-500/10 flex items-center justify-center text-rose-600 shrink-0">
+                <Receipt className="h-4 w-4" />
               </div>
             </div>
-            <div className="h-10 w-10 rounded-full bg-rose-500/10 flex items-center justify-center text-rose-600 shrink-0">
-              <Receipt className="h-5 w-5" />
+            <div className="text-base xl:text-lg font-bold font-mono tracking-tight mt-1 text-rose-600 dark:text-rose-400 tabular-nums whitespace-nowrap">
+              NPR {fmt(totals.tax)}
+            </div>
+            <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+              Statutory coupon tax withholding
             </div>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm hover:shadow transition-shadow">
-          <CardContent className="p-4 flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider truncate">
                 Net Interest Payable
               </div>
-              <div className="text-lg xl:text-xl font-bold font-mono tracking-tight mt-1 text-foreground tabular-nums break-words">
-                NPR {fmt(totals.net)}
-              </div>
-              <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-1.5 font-mono">
-                <span className="text-emerald-600 font-medium">
-                  Disbursed: NPR {fmt(totals.disbursed ?? 0)}
-                </span>
-                <span className="text-muted-foreground font-sans">·</span>
-                <span className="text-rose-600 font-medium">
-                  Remaining: NPR {fmt(totals.remaining ?? 0)}
-                </span>
+              <div className="h-8 w-8 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0">
+                <Wallet className="h-4 w-4" />
               </div>
             </div>
-            <div className="h-10 w-10 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0">
-              <Wallet className="h-5 w-5" />
+            <div className="text-base xl:text-lg font-bold font-mono tracking-tight mt-1 text-foreground tabular-nums whitespace-nowrap">
+              NPR {fmt(totals.net)}
+            </div>
+            <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-1.5 font-mono">
+              <span className="text-emerald-600 font-medium">
+                Disbursed: NPR {fmt(totals.disbursed ?? 0)}
+              </span>
+              <span className="text-muted-foreground font-sans">·</span>
+              <span className="text-rose-600 font-medium">
+                Remaining: NPR {fmt(totals.remaining ?? 0)}
+              </span>
             </div>
           </CardContent>
         </Card>

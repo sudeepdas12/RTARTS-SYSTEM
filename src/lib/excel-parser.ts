@@ -329,6 +329,10 @@ const COLUMN_ALIASES: Record<keyof ColumnMapping, string[]> = {
     "ALLOTTED_QUANTITY",
     "ALLOTED QUANTITY",
     "ALLOTTED QUANTITY",
+    "ALLOTED QUANTITIY",
+    "ALLOTTED QUANTITIY",
+    "FINAL ALLOTTE",
+    "FINAL ALLOTTEE",
     "SHARES",
     "TOTAL SHARES",
     "KITTA",
@@ -953,6 +957,8 @@ export const ExcelParser = {
       cash_dividend:
         fileType === "debenture"
           ? [
+              "INTEREST-PUMORI",
+              "INTEREST PUMORI",
               "INT_AMT",
               "INT. AMT",
               "INT AMT",
@@ -997,6 +1003,10 @@ export const ExcelParser = {
         "FREE BALANCE",
         "KITTA",
         "ALLOTED_QUANTITY",
+        "ALLOTED QUANTITIY",
+        "ALLOTTED QUANTITIY",
+        "FINAL ALLOTTE",
+        "FINAL ALLOTTEE",
         "SHARES",
         "CURRENT HOLDING",
         "HOLDING KITTA",
