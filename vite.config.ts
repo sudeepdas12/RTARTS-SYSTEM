@@ -6,7 +6,9 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig(({ mode }) => {
   const isDev = mode === "development";
-  const nitroPreset = process.env.NITRO_PRESET || "cloudflare-module";
+  // Use node-server in local Vite dev so Nitro doesn't force Cloudflare edge bundling/polyfills
+  // on every cold SSR module-runner fetch (which caused 60s fetchModule timeouts on Windows).
+  const nitroPreset = process.env.NITRO_PRESET || (isDev ? "node-server" : "cloudflare-module");
 
   const plugins: PluginOption[] = [];
 
@@ -147,6 +149,11 @@ export default defineConfig(({ mode }) => {
           "**/backups/**",
           "**/.output/**",
           "**/test-results/**",
+          "**/playwright-report/**",
+          "**/samples/**",
+          "**/supabase/**",
+          "**/docs/**",
+          "**/scripts/**",
         ],
       },
     },
